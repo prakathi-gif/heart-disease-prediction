@@ -62,13 +62,18 @@ def inspect_dataset(
         print(df.duplicated().sum())
 
 
-def clean_data(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop exact duplicates and mark physiologically invalid zeros as NaN."""
-    cleaned = df.drop_duplicates().copy()
+def replace_invalid_zeros(df: pd.DataFrame) -> pd.DataFrame:
+    """Replace physiologically invalid 0 values in RestingBP and Cholesterol with NaN."""
+    cleaned = df.copy()
     for col in ZERO_AS_MISSING_COLUMNS:
         if col in cleaned.columns:
             cleaned[col] = cleaned[col].replace(0, np.nan)
     return cleaned
+
+
+def clean_data(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop exact duplicates and mark physiologically invalid zeros as NaN."""
+    return replace_invalid_zeros(df.drop_duplicates())
 
 
 def build_preprocessor(n_neighbors: int = 5) -> ColumnTransformer:

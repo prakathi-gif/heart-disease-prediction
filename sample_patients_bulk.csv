@@ -1,0 +1,13 @@
+Age,Sex,ChestPainType,RestingBP,Cholesterol,FastingBS,RestingECG,MaxHR,ExerciseAngina,Oldpeak,ST_Slope
+39,F,NAP,138,220,0,Normal,152,N,0.0,Flat
+42,M,NAP,120,240,1,Normal,194,N,0.8,Down
+54,F,ATA,140,309,0,ST,140,N,0.0,Up
+51,F,NAP,120,295,0,LVH,157,N,0.6,Up
+36,M,NAP,150,160,0,Normal,172,N,0.0,Up
+28,M,ATA,130,132,0,LVH,185,N,0.0,Up
+58,M,NAP,132,224,0,LVH,173,N,3.2,Up
+60,M,ASY,125,258,0,LVH,141,Y,2.8,Flat
+49,M,NAP,120,188,0,Normal,139,N,2.0,Flat
+58,M,ASY,136,203,1,Normal,123,Y,1.2,Flat
+46,M,ASY,115,0,0,Normal,113,Y,1.5,Flat
+38,F,ASY,110,0,0,Normal,156,N,0.0,Flat

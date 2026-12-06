@@ -1,0 +1,114 @@
+================================================================================
+WHY SUPPORT VECTOR MACHINE (SVM) WAS CHOSEN OVER OTHER MODELS
+Project: Heart Disease Prediction
+================================================================================
+
+1. PROJECT SAFETY REQUIREMENT (CLINICAL PRIORITY)
+--------------------------------------------------------------------------------
+In medical heart disease screening, the two types of prediction errors do NOT
+carry equal risk:
+  - False Positive (FP): Predicting a healthy patient (0) as having heart
+    disease (1). This is tolerable because it leads to follow-up clinical tests.
+  - False Negative (FN): Predicting a diseased patient (1) as healthy (0). This
+    is dangerous and unsafe because a sick patient could miss urgent treatment.
+
+Therefore, the primary model-selection goals were:
+  (a) Minimize False Negatives (maximize Recall / Sensitivity for class 1).
+  (b) Maximize F2-score (which weights Recall twice as heavily as Precision).
+  (c) Keep Accuracy, Precision, ROC-AUC, and cross-validation consistency high
+      so the model does not flood clinics with excessive false alarms.
+
+To enforce this priority without data leakage, model_training.py applied:
+  - Cost-sensitive class weighting: class_weight={0: 1, 1: 2}
+    (Note: Explicit {0: 1, 1: 2} was used rather than "balanced" because
+    HeartDisease=1 is already 55.3% of the dataset; "balanced" would slightly
+    under-weight class 1.)
+  - Stratified 5-fold CV probability threshold tuning targeting Recall >= 0.95
+    on X_train out-of-fold probabilities, applied via FixedThresholdClassifier.
+  - Probability calibration for SVC via CalibratedClassifierCV(..., cv=3,
+    ensemble=False) so SVM outputs reliable risk probabilities for thresholding.
+
+--------------------------------------------------------------------------------
+2. WHY SVM WON OVERALL (Threshold = 0.18)
+--------------------------------------------------------------------------------
+On the 184-patient test set (82 No Disease, 102 Heart Disease):
+  - F2-score:       0.9369  (1st place out of all 5 models)
+  - Recall:         0.9902  (caught 101 of 102 diseased patients; only 1 FN!)
+  - Precision:      0.7710
+  - Accuracy:       0.8315  (83.15%)
+  - F1-score:       0.8670
+  - Test ROC-AUC:   0.9187  (CV ROC-AUC: 0.9009)
+  - False Negatives:   1    (down from 10 at the default 0.50 threshold)
+  - False Positives:  30
+  - Class 0 Precision: 0.98 (when SVM clears a patient as healthy, 52 of 53 are
+                             truly healthy — 98.1% Negative Predictive Value)
+
+Furthermore, in the baseline (unweighted, threshold=0.50) 5-fold CV benchmark,
+Support Vector Machine achieved the highest cross-validation Accuracy (0.8556)
+and cross-validation F1-score (0.8734), showing strong generalization on this
+918-row standardized clinical dataset.
+
+--------------------------------------------------------------------------------
+3. HEAD-TO-HEAD COMPARISON: WHY SVM BEAT EACH ALTERNATIVE
+--------------------------------------------------------------------------------
+
+A. SVM vs. KNN Classifier (Threshold = 0.20)
+   - KNN Test Metrics: F2=0.9324, Recall=1.0000 (0 FN), Precision=0.7338,
+     Accuracy=0.7989, F1=0.8465, Test ROC-AUC=0.9302, CV ROC-AUC=0.8813, FP=37.
+   - Why SVM is preferred:
+     1) Better overall F2-score (0.9369 vs 0.9324) and higher Accuracy (83.15%
+        vs 79.89%).
+     2) Fewer false alarms: 30 FP vs KNN's 37 FP (7 fewer healthy patients
+        unnecessarily flagged) while missing only 1 positive case.
+     3) Higher CV ROC-AUC (0.9009 vs 0.8813) and native support for
+        cost-sensitive class_weight={0: 1, 1: 2}, whereas KNN does not support
+        class_weight and relies solely on distance-based neighbor voting.
+
+B. SVM vs. Logistic Regression (Threshold = 0.43)
+   - Logistic Regression Test Metrics: F2=0.9186, Recall=0.9510 (5 FN),
+     Precision=0.8083, Accuracy=0.8478, F1=0.8739, Test ROC-AUC=0.9042, FP=23.
+   - Why SVM is preferred:
+     1) Much stronger safety margin: Logistic Regression missed 5 diseased
+        patients (FN=5) compared to only 1 missed by SVM (FN=1).
+     2) Higher F2-score (0.9369 vs 0.9186) and higher Test ROC-AUC (0.9187 vs
+        0.9042).
+     3) The RBF kernel in SVM captures non-linear interactions among Age, MaxHR,
+        Oldpeak, ChestPainType, and ST_Slope that a linear decision boundary
+        cannot separate as cleanly.
+     (Note: Logistic Regression remains the best backup if model interpretability
+     or lowest FP=23 is prioritized over catching those extra 4 diseased cases.)
+
+C. SVM vs. Random Forest (Threshold = 0.32)
+   - Random Forest Test Metrics: F2=0.9167, Recall=0.9706 (3 FN),
+     Precision=0.7500, Accuracy=0.8043, F1=0.8462, Test ROC-AUC=0.9289, FP=33.
+   - Why SVM is preferred:
+     1) Although unweighted Random Forest had the highest baseline ROC-AUC
+        (0.9337 at threshold 0.50), it still missed 11 cases at 0.50 and 3 cases
+        even after class weighting + threshold tuning (FN=3).
+     2) After tuning for >=95% Recall, SVM beats Random Forest on every
+        operating-point metric: higher F2-score (0.9369 vs 0.9167), higher
+        Recall (0.9902 vs 0.9706), higher Precision (0.7710 vs 0.7500), higher
+        Accuracy (0.8315 vs 0.8043), and fewer False Positives (30 vs 33).
+
+D. SVM vs. Decision Tree (Threshold = 0.90)
+   - Decision Tree Test Metrics: F2=0.7784, Recall=0.7647 (24 FN),
+     Precision=0.8387, Accuracy=0.7880, F1=0.8000, Test ROC-AUC=0.7909, FP=15.
+   - Why SVM is preferred:
+     1) Decision Tree overfits the training split (baseline CV Accuracy=0.7684,
+        CV ROC-AUC=0.7681) and fails the safety objective with 24 missed
+        heart disease patients.
+     2) Decision Tree leaves produce coarse 0.0/1.0 probabilities, making
+        probability threshold tuning ineffective (it could not reach the 0.95
+        Recall target).
+
+--------------------------------------------------------------------------------
+4. FINAL DECISION
+--------------------------------------------------------------------------------
+Support Vector Machine (CalibratedClassifierCV(SVC(kernel="rbf",
+class_weight={0: 1, 1: 2}), cv=3, ensemble=False) wrapped in
+FixedThresholdClassifier(threshold=0.18)) best satisfies ALL project objectives:
+  - Clinical safety: 99.02% Recall (1 FN out of 102 positive patients)
+  - High negative confidence: 98% Precision when predicting No Disease
+  - Top F2-score (0.9369) with strong Accuracy (83.15%) and ROC-AUC (0.9187)
+  - Reproducibly saved in models/best_model.joblib
+================================================================================
