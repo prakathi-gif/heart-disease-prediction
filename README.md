@@ -2,6 +2,8 @@
 
 An end-to-end machine learning project for clinical heart disease risk screening—covering leakage-free preprocessing, interactive exploratory data analysis, cost-sensitive model comparison, cross-validation, hyperparameter tuning, a serialized inference pipeline, and two interactive web interfaces (**Flask** and **Streamlit**).
 
+**Live App (CardioScreen Flask):** [https://cardioscreen-ovp8.onrender.com/](https://cardioscreen-ovp8.onrender.com/) *(Hosted on Render Free tier — first load after inactivity may take ~30–60 seconds to wake up.)*
+
 > **Medical Disclaimer:** This project is built for educational and decision-support purposes only. It is not a medical diagnosis and should not replace professional clinical evaluation.
 
 ---
