@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CardioScreen | Heart disease risk assessment</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="/" aria-label="CardioScreen home">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" fill="#fff"/></svg>
+        </span>
+        <span><strong>CardioScreen</strong><small>Heart disease risk assessment</small></span>
+      </a>
+      <nav class="tabs" aria-label="Sections">
+        <button class="tab active" data-tab="predict" type="button">Assessment</button>
+        <button class="tab" data-tab="bulk" type="button">Bulk</button>
+        <button class="tab" data-tab="dashboard" type="button">Dashboard</button>
+        <button class="tab" data-tab="history" type="button">History</button>
+        <button class="tab" data-tab="model" type="button">Model</button>
+        <button class="tab" data-tab="learn" type="button">Learn</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <!-- Assessment -->
+    <section id="tab-predict" class="panel active">
+      <div class="hero">
+        <img class="hero-img pulse" src="{{ url_for('static', filename='images/heart.png') }}" alt="Illustration of the human heart and the blood vessels around it">
+        <div class="hero-text">
+          <h1>Check heart risk in a minute</h1>
+          <p>Enter the patient's details. The model estimates the chance of heart disease and shows which results are driving it.</p>
+          <p class="live-bpm">Heart animation speed: <strong id="bpm-out">140</strong> bpm, following the max heart rate you enter</p>
+        </div>
+        <svg class="ecg" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
+          <path pathLength="1" d="M0 32 H70 l6 -6 l6 6 H120 l6 5 l9 -30 l9 42 l7 -17 H200 l6 -8 l10 8 H280 l6 -6 l6 6 H340 l6 5 l9 -30 l9 42 l7 -17 H400"/>
+        </svg>
+      </div>
+
+      <div class="predict-grid">
+        <form id="patient-form" novalidate>
+          <div class="presets">
+            <span>Try an example:</span>
+            <button type="button" class="chipbtn" data-preset="low">Low-risk patient</button>
+            <button type="button" class="chipbtn" data-preset="mixed">Mixed signs</button>
+            <button type="button" class="chipbtn" data-preset="high">High-risk patient</button>
+            <button type="button" class="chipbtn quiet" data-preset="reset">Reset</button>
+          </div>
+
+          <fieldset>
+            <legend>Patient details</legend>
+            <div class="fields">
+              <div class="field wide">
+                <label for="f-PatientName">Patient name <small>(optional, shown in history and the report)</small></label>
+                <input id="f-PatientName" type="text" name="PatientName" maxlength="60" placeholder="e.g. Ravi Kumar" autocomplete="off">
+              </div>
+
+              <div class="field">
+                <label for="f-Age">Age <output data-out="Age">54</output> years</label>
+                <div class="slider"><input type="range" data-sync="Age" min="20" max="100" value="54" aria-label="Age slider">
+                  <input id="f-Age" type="number" name="Age" min="20" max="100" step="1" value="54"></div>
+              </div>
+
+              <div class="field">
+                <span class="lab">Sex</span>
+                <div class="chips">
+                  <label class="chip"><input type="radio" name="Sex" value="M" checked><span>Male</span></label>
+                  <label class="chip"><input type="radio" name="Sex" value="F"><span>Female</span></label>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="f-RestingBP">Resting blood pressure <output data-out="RestingBP">130</output> mm Hg</label>
+                <div class="slider"><input type="range" data-sync="RestingBP" min="0" max="250" value="130" aria-label="Blood pressure slider">
+                  <input id="f-RestingBP" type="number" name="RestingBP" min="0" max="250" step="1" value="130"></div>
+                <small>Enter 0 if unknown. The model estimates it.</small>
+              </div>
+
+              <div class="field">
+                <label for="f-Cholesterol">Cholesterol <output data-out="Cholesterol">220</output> mg/dL</label>
+                <div class="slider"><input type="range" data-sync="Cholesterol" min="0" max="700" value="220" aria-label="Cholesterol slider">
+                  <input id="f-Cholesterol" type="number" name="Cholesterol" min="0" max="700" step="1" value="220"></div>
+                <small>Enter 0 if unknown. The model estimates it.</small>
+              </div>
+
+              <div class="field wide">
+                <span class="lab">Fasting blood sugar</span>
+                <div class="chips">
+                  <label class="chip"><input type="radio" name="FastingBS" value="0" checked><span>120 mg/dL or lower</span></label>
+                  <label class="chip"><input type="radio" name="FastingBS" value="1"><span>Above 120 mg/dL</span></label>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Heart tests</legend>
+            <div class="fields">
+              <div class="field">
+                <label for="f-ChestPainType">Chest pain type</label>
+                <select id="f-ChestPainType" name="ChestPainType">
+                  <option value="ATA">Atypical angina (ATA)</option>
+                  <option value="NAP">Non-anginal pain (NAP)</option>
+                  <option value="ASY">Asymptomatic (ASY)</option>
+                  <option value="TA">Typical angina (TA)</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="f-RestingECG">Resting ECG</label>
+                <select id="f-RestingECG" name="RestingECG">
+                  <option value="Normal">Normal</option>
+                  <option value="ST">ST-T wave abnormality (ST)</option>
+                  <option value="LVH">Left ventricular hypertrophy (LVH)</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="f-MaxHR">Maximum heart rate <output data-out="MaxHR">140</output> bpm</label>
+                <div class="slider"><input type="range" data-sync="MaxHR" min="50" max="220" value="140" aria-label="Max heart rate slider">
+                  <input id="f-MaxHR" type="number" name="MaxHR" min="50" max="220" step="1" value="140"></div>
+              </div>
+
+              <div class="field">
+                <label for="f-Oldpeak">ST depression (Oldpeak) <output data-out="Oldpeak">0.6</output></label>
+                <div class="slider"><input type="range" data-sync="Oldpeak" min="-3" max="7" step="0.1" value="0.6" aria-label="Oldpeak slider">
+                  <input id="f-Oldpeak" type="number" name="Oldpeak" min="-3" max="7" step="0.1" value="0.6"></div>
+              </div>
+
+              <div class="field">
+                <span class="lab">Exercise-induced angina</span>
+                <div class="chips">
+                  <label class="chip"><input type="radio" name="ExerciseAngina" value="N" checked><span>No</span></label>
+                  <label class="chip"><input type="radio" name="ExerciseAngina" value="Y"><span>Yes</span></label>
+                </div>
+              </div>
+
+              <div class="field">
+                <span class="lab">ST slope</span>
+                <div class="chips">
+                  <label class="chip"><input type="radio" name="ST_Slope" value="Up" checked><span>Up</span></label>
+                  <label class="chip"><input type="radio" name="ST_Slope" value="Flat"><span>Flat</span></label>
+                  <label class="chip"><input type="radio" name="ST_Slope" value="Down"><span>Down</span></label>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <button type="submit" class="primary" id="predict-btn">Predict risk</button>
+          <div id="form-error" class="error" role="alert" hidden></div>
+        </form>
+
+        <aside id="result" aria-live="polite"></aside>
+      </div>
+    </section>
+
+    <!-- Bulk -->
+    <section id="tab-bulk" class="panel">
+      <h2>Bulk prediction</h2>
+      <p class="lead">Upload a CSV with one patient per row. Required columns:
+        <code>Age, Sex, ChestPainType, RestingBP, Cholesterol, FastingBS, RestingECG, MaxHR, ExerciseAngina, Oldpeak, ST_Slope</code></p>
+      <form id="bulk-form" class="bulk-form">
+        <input type="file" id="bulk-file" accept=".csv" aria-label="Patient CSV file">
+        <button type="submit" class="primary" id="bulk-btn">Predict for all patients</button>
+        <a class="link" href="/api/sample-csv">Download sample CSV</a>
+      </form>
+      <div id="bulk-error" class="error" role="alert" hidden></div>
+      <div id="bulk-result"></div>
+    </section>
+
+    <!-- Dashboard -->
+    <section id="tab-dashboard" class="panel">
+      <h2>Clinic dashboard</h2>
+      <p class="lead">A summary of every single-patient assessment saved on this computer.</p>
+      <div id="dashboard-body"></div>
+    </section>
+
+    <!-- History -->
+    <section id="tab-history" class="panel">
+      <div class="row-between">
+        <h2>Patient history</h2>
+        <div class="row-actions">
+          <input type="search" id="history-search" placeholder="Search name, sex or result" aria-label="Search history">
+          <a class="ghost as-link" href="/api/history/export">Export CSV</a>
+          <button type="button" class="ghost" id="clear-history">Clear all</button>
+        </div>
+      </div>
+      <div id="history-body"></div>
+    </section>
+
+    <!-- Model -->
+    <section id="tab-model" class="panel">
+      <h2>Model overview</h2>
+      <p class="lead">Preprocessing with KNN imputation, then a calibrated SVM (RBF kernel). The alert threshold is set low so the model rarely misses a patient who has heart disease.</p>
+      <div id="model-body" class="model-body"></div>
+    </section>
+
+    <!-- Learn -->
+    <section id="tab-learn" class="panel">
+      <div class="learn-head">
+        <img class="learn-img" src="{{ url_for('static', filename='images/heart.png') }}" alt="Illustration of the human heart and the blood vessels around it">
+        <div>
+          <h2>Understand the inputs</h2>
+          <p class="lead">Plain-language meaning of each value the model uses, and why doctors look at it when checking the heart.</p>
+        </div>
+      </div>
+      <div class="learn-grid">
+        <div class="glossary">
+          <details open><summary>Chest pain type</summary><p>Typical angina is chest pain from effort that eases with rest. Atypical angina and non-anginal pain are less classic. Asymptomatic means no chest pain, which is common in patients who do have heart disease.</p></details>
+          <details><summary>Resting blood pressure</summary><p>Pressure in the arteries at rest, in mm Hg. Persistently high values strain the heart.</p></details>
+          <details><summary>Cholesterol</summary><p>Fat in the blood, in mg/dL. High levels can build up inside arteries.</p></details>
+          <details><summary>Fasting blood sugar</summary><p>Blood sugar after not eating. Above 120 mg/dL can point to diabetes, which raises heart risk.</p></details>
+          <details><summary>Resting ECG</summary><p>The heart's electrical trace at rest. ST-T abnormality and left ventricular hypertrophy (a thickened heart wall) are warning signs.</p></details>
+          <details><summary>Maximum heart rate</summary><p>The highest pulse reached during a stress test. A low peak can mean the heart is not responding well to effort.</p></details>
+          <details><summary>Exercise-induced angina</summary><p>Chest pain that appears during exercise.</p></details>
+          <details><summary>ST depression (Oldpeak) and ST slope</summary><p>Changes in the ECG during exercise compared with rest. A flat or downward slope and a larger depression are linked to reduced blood flow to the heart.</p></details>
+        </div>
+        <div class="habits">
+          <h3>Habits that protect the heart</h3>
+          <ul>
+            <li>Be active for about 30 minutes on most days.</li>
+            <li>Eat more vegetables, fruit, whole grains and pulses, and less fried and salty food.</li>
+            <li>Do not smoke and limit alcohol.</li>
+            <li>Check blood pressure, sugar and cholesterol regularly.</li>
+            <li>Sleep 7 to 8 hours and find ways to manage stress.</li>
+          </ul>
+          <p class="emergency">Chest pain, pain spreading to the arm or jaw, or sudden breathlessness is an emergency. Call 112 or go to the nearest hospital straight away.</p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="wrap foot">
+    CardioScreen is a student project. It estimates risk from a public dataset and is not a medical diagnosis. Please consult a doctor for any health decision.
+  </footer>
+
+  <div id="print-report" class="print-only"></div>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
