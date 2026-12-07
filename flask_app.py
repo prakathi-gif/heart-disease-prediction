@@ -4,6 +4,7 @@ Run:   python flask_app.py
 Open:  http://127.0.0.1:5000
 """
 
+import os
 import sqlite3
 import sys
 from datetime import datetime
@@ -386,4 +387,6 @@ def sample_csv():
 init_db()
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    port = int(os.environ.get("PORT", 5000))
+    host = "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
+    app.run(host=host, port=port, debug=False)

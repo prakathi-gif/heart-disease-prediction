@@ -12,3 +12,10 @@ __pycache__/
 
 # Large self-contained Plotly HTML outputs (regenerated via data_visualization.py)
 visualizations/*.html
+
+# Local runtime database, editor settings, environment files, and archives
+history.db
+.vscode/
+.env
+.env.*
+*.zip

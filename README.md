@@ -151,6 +151,7 @@ heart disease prediction/
 ├── save_model.py                   # Builds & verifies end-to-end joblib pipeline
 ├── flask_app.py                    # CardioScreen Flask backend & SQLite history API
 ├── app.py                          # Streamlit web application
+├── requirements.txt                # Full dependencies (Flask, Gunicorn, Streamlit, Plotly, ML)
 ├── requirements-flask.txt          # Minimal dependencies for running the Flask app
 ├── sample_patients_bulk.csv        # Sample CSV for bulk prediction testing
 ├── model_comparison_results.txt    # Written summary of Stage 1 & Stage 2 model benchmarks
@@ -187,7 +188,7 @@ heart disease prediction/
 
 Create and activate a Python virtual environment, then install dependencies.
 
-For **Flask app only**:
+For the **full project** (Flask, Streamlit, and visualization scripts):
 
 ```bash
 python -m venv .venv
@@ -196,26 +197,30 @@ python -m venv .venv
 # macOS / Linux:
 # source .venv/bin/activate
 
+pip install -r requirements.txt
+```
+
+Or for the **Flask app only**:
+
+```bash
 pip install -r requirements-flask.txt
 ```
 
-If you also want to run the **Streamlit app** and **EDA visualization scripts**, install the additional packages:
-
-```bash
-pip install streamlit plotly
-```
-
-> **Note on `scikit-learn` version:** [`requirements-flask.txt`](requirements-flask.txt) pins `scikit-learn==1.9.1` to match the serialized `.joblib` pipeline. If you run a different `scikit-learn` version, regenerate the saved pipeline first with `python save_model.py`.
+> **Note on `scikit-learn` version:** [`requirements.txt`](requirements.txt) and [`requirements-flask.txt`](requirements-flask.txt) pin `scikit-learn==1.9.1` to match the serialized `.joblib` pipeline. If you run a different `scikit-learn` version, regenerate the saved pipeline first with `python save_model.py`.
 
 ### 2. Run the Web Apps
 
 **Option A — Flask App (CardioScreen):**
 
 ```bash
+# Local development:
 python flask_app.py
+
+# Production (Linux / cloud platforms):
+gunicorn flask_app:app
 ```
 
-Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser.
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000) locally (when the `PORT` environment variable is set, `flask_app.py` automatically binds to `0.0.0.0:$PORT`).
 
 **Option B — Streamlit App:**
 

@@ -1,0 +1,8 @@
+flask
+gunicorn; platform_system != "Windows"
+pandas
+numpy
+joblib
+scikit-learn==1.9.1
+streamlit
+plotly
