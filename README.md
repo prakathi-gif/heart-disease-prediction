@@ -151,6 +151,8 @@ heart disease prediction/
 ├── save_model.py                   # Builds & verifies end-to-end joblib pipeline
 ├── flask_app.py                    # CardioScreen Flask backend & SQLite history API
 ├── app.py                          # Streamlit web application
+├── Dockerfile                      # Container setup for Hugging Face Spaces / Docker hosts
+├── .dockerignore                   # Excludes local caches, venv, and large artifacts
 ├── requirements.txt                # Full dependencies (Flask, Gunicorn, Streamlit, Plotly, ML)
 ├── requirements-flask.txt          # Minimal dependencies for running the Flask app
 ├── sample_patients_bulk.csv        # Sample CSV for bulk prediction testing
@@ -227,6 +229,15 @@ Open [http://127.0.0.1:5000](http://127.0.0.1:5000) locally (when the `PORT` env
 ```bash
 streamlit run app.py
 ```
+
+**Option C — Docker / Hugging Face Spaces (Flask):**
+
+```bash
+docker build -t cardioscreen .
+docker run -p 7860:7860 cardioscreen
+```
+
+Or deploy directly to a **Hugging Face Space** using the **Docker** SDK (the container runs on port `7860` as UID `1000`).
 
 ### 3. Re-run the ML Pipeline Scripts
 
