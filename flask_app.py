@@ -7,6 +7,7 @@ Open:  http://127.0.0.1:5000
 import os
 import sqlite3
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -111,8 +112,8 @@ def run_query(sql, params=(), fetch=False):
 
 
 def init_db():
-    run_query(
-        """CREATE TABLE IF NOT EXISTS predictions (
+    global DB_PATH
+    create_sql = """CREATE TABLE IF NOT EXISTS predictions (
                id INTEGER PRIMARY KEY AUTOINCREMENT,
                created_at TEXT NOT NULL,
                patient_name TEXT,
@@ -122,7 +123,12 @@ def init_db():
                probability REAL NOT NULL,
                prediction INTEGER NOT NULL
            )"""
-    )
+    try:
+        run_query(create_sql)
+    except (sqlite3.OperationalError, OSError):
+        DB_PATH = Path(tempfile.gettempdir()) / "history.db"
+        run_query(create_sql)
+
     columns = [r["name"] for r in run_query("PRAGMA table_info(predictions)", fetch=True)]
     if "patient_name" not in columns:  # older history.db files
         run_query("ALTER TABLE predictions ADD COLUMN patient_name TEXT")
