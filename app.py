@@ -10,6 +10,8 @@ import joblib
 import pandas as pd
 import streamlit as st
 
+from explanations import HEALTHY_REFERENCE, shapley_values
+
 if TYPE_CHECKING:
     from sklearn.pipeline import Pipeline
 
@@ -17,6 +19,8 @@ MODEL_PATH = Path("models/heart_disease_pipeline.joblib")
 SELECTED_MODEL_PATH = Path("models/selected_model.json")
 NESTED_CV_SUMMARY_PATH = Path("models/nested_cv_summary.csv")
 IMPORTANCE_PATH = Path("models/permutation_importance.csv")
+SHAP_IMPORTANCE_PATH = Path("models/shap_importance.csv")
+FAIRNESS_PATH = Path("models/fairness_report.csv")
 SAMPLE_CSV_PATH = Path("sample_patients_bulk.csv")
 DEFAULT_THRESHOLD = 0.5  # only used if the saved pipeline has no threshold
 REQUIRED_COLUMNS = [
@@ -43,19 +47,6 @@ SEX_LABELS = {"M": "Male (M)", "F": "Female (F)"}
 ANGINA_LABELS = {"N": "No (N)", "Y": "Yes (Y)"}
 FASTING_BS_LABELS = {0: "No (<= 120 mg/dL)", 1: "Yes (> 120 mg/dL)"}
 
-HEALTHY_BASELINE: dict[str, int | float | str] = {
-    "Age": 45,
-    "Sex": "F",
-    "ChestPainType": "ATA",
-    "RestingBP": 120,
-    "Cholesterol": 210,
-    "FastingBS": 0,
-    "RestingECG": "Normal",
-    "MaxHR": 165,
-    "ExerciseAngina": "N",
-    "Oldpeak": 0.0,
-    "ST_Slope": "Up",
-}
 
 FEATURE_DESCRIPTIONS = {
     "ST_Slope": "Slope of peak-exercise ST segment (strongest dataset predictor, r = 0.60)",
@@ -96,15 +87,17 @@ def _format_input_value(feature: str, value: int | float | str) -> str:
 def explain_patient_prediction(
     pipeline: Pipeline,
     patient_df: pd.DataFrame,
-    actual_prob: float,
-) -> pd.DataFrame:
-    """Estimate each input feature's risk contribution via single-feature counterfactuals."""
+) -> tuple[pd.DataFrame, float]:
+    """Exact Shapley values (SHAP) of each input vs a healthy reference patient.
+
+    Returns (table, reference_risk); reference_risk + sum of impacts equals the
+    patient's predicted risk exactly.
+    """
+    patient = patient_df.iloc[0].to_dict()
+    contributions, reference_risk, _ = shapley_values(pipeline, patient, HEALTHY_REFERENCE)
     rows: list[dict[str, object]] = []
-    for feature, baseline_val in HEALTHY_BASELINE.items():
-        cf_df = patient_df.copy()
-        cf_df[feature] = baseline_val
-        cf_prob = float(pipeline.predict_proba(cf_df)[0, 1])
-        impact_pct = (actual_prob - cf_prob) * 100.0
+    for feature, baseline_val in HEALTHY_REFERENCE.items():
+        impact_pct = contributions[feature] * 100.0
 
         if impact_pct >= 0.5:
             direction = "Increases risk"
@@ -126,11 +119,12 @@ def explain_patient_prediction(
             }
         )
 
-    return (
+    table = (
         pd.DataFrame(rows)
         .sort_values(by="Risk impact (% pts)", ascending=False, key=lambda s: s.abs())
         .reset_index(drop=True)
     )
+    return table, reference_risk
 
 
 def run_bulk_predictions(
@@ -138,8 +132,9 @@ def run_bulk_predictions(
 ) -> pd.DataFrame:
     """Run batch predictions on an uploaded DataFrame and append result columns."""
     features_df = patients_df[REQUIRED_COLUMNS].copy()
-    preds = pipeline.predict(features_df)
     probs = pipeline.predict_proba(features_df)[:, 1]
+    threshold = float(getattr(pipeline.named_steps["classifier"], "threshold", DEFAULT_THRESHOLD))
+    preds = (probs >= threshold).astype(int)  # same rule as pipeline.predict, one model run
 
     result_df = patients_df.copy()
     result_df["HeartDisease_Risk (%)"] = (probs * 100.0).round(1)
@@ -321,10 +316,10 @@ if predict_tab.open:
                         DEFAULT_THRESHOLD,
                     )
                 )
-                prediction = int(pipeline.predict(patient_df)[0])
                 probability = float(pipeline.predict_proba(patient_df)[0, 1])
-                reasons_df = explain_patient_prediction(
-                    pipeline, patient_df, probability
+                prediction = int(probability >= threshold)  # same rule as pipeline.predict
+                reasons_df, reference_risk = explain_patient_prediction(
+                    pipeline, patient_df
                 )
 
                 with st.container(border=True):
@@ -365,6 +360,11 @@ if predict_tab.open:
                     )
 
                     st.subheader("What caused this prediction (patient-specific reasons)")
+                    st.caption(
+                        f"Exact SHAP values: a healthy reference person scores **{reference_risk * 100:.1f}%**. "
+                        "Each input adds or removes points, and together they add up exactly to this patient's "
+                        f"**{probability * 100:.1f}%** (effects of inputs acting together are shared fairly)."
+                    )
                     risk_drivers = reasons_df[reasons_df["Risk impact (% pts)"] >= 0.5]
                     protective_drivers = reasons_df[
                         reasons_df["Risk impact (% pts)"] <= -0.5
@@ -375,7 +375,7 @@ if predict_tab.open:
                         for _, row in risk_drivers.head(5).iterrows():
                             st.markdown(
                                 f"- **{row['Feature']} = `{row['Entered value']}`** "
-                                f"(`+{row['Risk impact (% pts)']:.1f}%` pts vs. healthy baseline): "
+                                f"(`+{row['Risk impact (% pts)']:.1f}%` pts): "
                                 f"{row['Why it matters']}"
                             )
                     else:
@@ -709,3 +709,56 @@ if model_info_tab.open:
                 title="Feature importance data missing",
                 icon=":material/warning:",
             )
+
+        shap_df = load_csv_if_exists(str(SHAP_IMPORTANCE_PATH))
+        if shap_df is not None and not shap_df.empty:
+            st.subheader("SHAP: average impact on a patient's risk")
+            st.caption(
+                "Exact SHAP values for the 184 held-out test patients (the same method used for each prediction above). "
+                "Mean |SHAP| = how many risk points an input moves a typical patient, compared with a healthy reference person."
+            )
+            shap_chart = shap_df.sort_values("Mean_Abs_SHAP", ascending=True).copy()
+            shap_chart["Risk points"] = (shap_chart["Mean_Abs_SHAP"] * 100).round(2)
+            st.echarts_chart(
+                {
+                    "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
+                    "grid": {"left": 120, "right": 30, "top": 20, "bottom": 40},
+                    "dataset": {"source": shap_chart[["Feature", "Risk points"]]},
+                    "xAxis": {"type": "value", "name": "Mean |SHAP| (risk points)"},
+                    "yAxis": {"type": "category"},
+                    "series": [{"type": "bar", "name": "Risk points", "encode": {"x": "Risk points", "y": "Feature"}}],
+                },
+                height=60 + 28 * len(shap_chart),
+                alt="Mean absolute SHAP value per input, showing ST_Slope and ChestPainType as the largest contributors",
+            )
+
+        fair_df = load_csv_if_exists(str(FAIRNESS_PATH))
+        if fair_df is not None and not fair_df.empty:
+            st.subheader("Fairness check: women vs men and across ages")
+            st.caption(
+                "Every patient scored by a model that never saw them (5x5 repeated cross-validation on all 918 patients), "
+                "with the deployed settings. Ranges are 95% Wilson intervals; small groups have wide ranges."
+            )
+            view = pd.DataFrame({
+                "Group": fair_df["Group"],
+                "Sick / healthy": fair_df["Sick"].astype(str) + " / " + fair_df["Healthy"].astype(str),
+                "Sick caught (recall)": [f"{r:.1%} ({lo:.0%}-{hi:.0%})" for r, lo, hi in zip(fair_df["Recall"], fair_df["Recall_Low"], fair_df["Recall_High"])],
+                "Healthy cleared (specificity)": [f"{r:.1%} ({lo:.0%}-{hi:.0%})" for r, lo, hi in zip(fair_df["Specificity"], fair_df["Specificity_Low"], fair_df["Specificity_High"])],
+                "Predicted risk (avg)": [f"{v:.1%}" for v in fair_df["Mean_Predicted_Risk"]],
+                "Observed disease rate": [f"{v:.1%}" for v in fair_df["Observed_Disease_Rate"]],
+            })
+            st.dataframe(view, hide_index=True, alt="Recall, specificity and calibration by sex and age group")
+            g = fair_df.set_index("Group")
+            if {"Women", "Men", "65+"}.issubset(g.index):
+                group_rows = g.drop(index="All patients", errors="ignore")
+                st.info(
+                    f"**Findings.** Sick patients are caught at a similar rate in every group "
+                    f"({group_rows['Recall'].min():.0%}-{group_rows['Recall'].max():.0%}); women's {g.loc['Women', 'Recall']:.1%} "
+                    f"rests on only {int(g.loc['Women', 'Sick'])} sick women, and its range overlaps the others. "
+                    f"Women's risk is **over-estimated** on average (predicted {g.loc['Women', 'Mean_Predicted_Risk']:.1%} vs "
+                    f"{g.loc['Women', 'Observed_Disease_Rate']:.1%} observed): this errs on the side of caution, and recalibrating "
+                    "women separately would lower their already-lowest catch rate, so it was not done. "
+                    f"Older patients carry most false alarms (about {1 - g.loc['65+', 'Specificity']:.0%} of healthy patients "
+                    "aged 65+ are flagged), while their risk percentages remain accurate.",
+                    icon=":material/balance:",
+                )

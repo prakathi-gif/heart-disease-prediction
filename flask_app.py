@@ -24,10 +24,7 @@ DB_PATH = BASE_DIR / "history.db"
 SAMPLE_CSV = BASE_DIR / "sample_patients_bulk.csv"
 MAX_BULK_ROWS = 5000
 
-FEATURES = [
-    "Age", "Sex", "ChestPainType", "RestingBP", "Cholesterol", "FastingBS",
-    "RestingECG", "MaxHR", "ExerciseAngina", "Oldpeak", "ST_Slope",
-]
+from explanations import FEATURES, HEALTHY_REFERENCE, shapley_values  # noqa: E402
 
 # name: (minimum, maximum, type)
 NUMBER_FIELDS = {
@@ -47,12 +44,6 @@ CHOICE_FIELDS = {
     "ST_Slope": ["Up", "Flat", "Down"],
 }
 
-# A low-risk reference patient, used to explain which inputs raised the risk.
-HEALTHY_BASELINE = {
-    "Age": 45, "Sex": "F", "ChestPainType": "ATA", "RestingBP": 120,
-    "Cholesterol": 210, "FastingBS": 0, "RestingECG": "Normal", "MaxHR": 165,
-    "ExerciseAngina": "N", "Oldpeak": 0.0, "ST_Slope": "Up",
-}
 
 FEATURE_INFO = {
     "ST_Slope": ("ST slope", "Slope of the ST segment at peak exercise. The strongest predictor in this dataset."),
@@ -188,18 +179,17 @@ def validate_patient(data):
     return clean, problems
 
 
-def explain(patient, probability):
-    """Swap each input for the healthy baseline and see how much the risk drops."""
-    rows = []
-    for feature, baseline in HEALTHY_BASELINE.items():
-        row = dict(patient)
-        row[feature] = baseline
-        rows.append(row)
-    baseline_probs = pipeline.predict_proba(pd.DataFrame(rows, columns=FEATURES))[:, 1]
+def explain(patient):
+    """Exact Shapley values (SHAP): each input's share of the risk above a healthy reference.
+
+    reference risk + all impacts = this patient's risk (exactly), and effects
+    of inputs acting together are shared fairly between them.
+    """
+    contributions, reference_risk, _ = shapley_values(pipeline, patient, HEALTHY_REFERENCE)
 
     factors = []
-    for feature, baseline_prob in zip(HEALTHY_BASELINE, baseline_probs):
-        impact = round((probability - float(baseline_prob)) * 100, 1)
+    for feature, contribution in contributions.items():
+        impact = round(contribution * 100, 1)
         if impact >= 0.5:
             effect = "increases"
         elif impact <= -0.5:
@@ -216,7 +206,7 @@ def explain(patient, probability):
             "effect": effect,
             "why": why,
         })
-    return sorted(factors, key=lambda f: abs(f["impact"]), reverse=True)
+    return sorted(factors, key=lambda f: abs(f["impact"]), reverse=True), reference_risk
 
 
 def risk_band(probability):
@@ -257,20 +247,27 @@ def predict():
 
     patient_df = pd.DataFrame([patient], columns=FEATURES)
     probability = float(pipeline.predict_proba(patient_df)[0, 1])
-    prediction = int(pipeline.predict(patient_df)[0])
+    # Same rule as FixedThresholdClassifier (risk >= threshold), without running the model twice.
+    prediction = int(probability >= THRESHOLD)
 
     # The what-if simulator sends save=false so experiments are not stored.
     if data.get("save", True) is not False:
         name = str(data.get("PatientName") or "").strip()[:60]
         save_to_history(patient, probability, prediction, name)
 
-    factors = explain(patient, probability)
+    # The what-if simulator only needs the risk, so it can skip the explanation.
+    if data.get("explain", True) is not False:
+        factors, reference_risk = explain(patient)
+    else:
+        factors, reference_risk = [], None
     return jsonify({
         "prediction": prediction,
         "band": risk_band(probability),
         "probability_percent": round(probability * 100, 1),
         "threshold_percent": round(THRESHOLD * 100),
         "factors": factors,
+        "reference_percent": None if reference_risk is None else round(reference_risk * 100, 1),
+        "explanation_method": "exact Shapley values (SHAP) vs a healthy reference patient",
         "advice": build_advice(factors),
         "imputed": [f for f in ("RestingBP", "Cholesterol") if patient[f] == 0],
     })
@@ -307,7 +304,7 @@ def predict_bulk():
 
     result = pd.DataFrame(patients, columns=FEATURES)
     probabilities = pipeline.predict_proba(result)[:, 1]
-    predictions = pipeline.predict(result).astype(int)
+    predictions = (probabilities >= THRESHOLD).astype(int)  # same rule as pipeline.predict
     result["RiskPercent"] = (probabilities * 100).round(1)
     result["Prediction"] = predictions
     result["Status"] = ["At risk" if p == 1 else "Low risk" for p in predictions]
@@ -387,6 +384,8 @@ def model_info():
         "test_ci": config.get("test_set_ci", {}),
         "models": read("nested_cv_summary.csv"),
         "importance": read("permutation_importance.csv"),
+        "shap": read("shap_importance.csv"),
+        "fairness": read("fairness_report.csv"),
     })
 
 

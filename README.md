@@ -15,8 +15,10 @@ An end-to-end machine learning project for clinical heart disease risk screening
 - [Machine Learning Pipeline](#machine-learning-pipeline)
   - [1. Preprocessing](#1-preprocessing)
   - [2. Exploratory Visualizations](#2-exploratory-visualizations)
-  - [3. Model Comparison & Clinical Safety Selection](#3-model-comparison--clinical-safety-selection)
+  - [3. Model Selection with Nested Cross-Validation](#3-model-selection-with-nested-cross-validation)
   - [4. Selected Model, Calibration, Stability Check & Deployment](#4-selected-model-calibration-stability-check--deployment)
+  - [5. Explanations with SHAP](#5-explanations-with-shap)
+  - [6. Fairness Check (Sex & Age)](#6-fairness-check-sex--age)
 - [Web Applications](#web-applications)
   - [Flask App (`flask_app.py` — CardioScreen)](#flask-app-flask_apppy--cardioscreen)
   - [Streamlit App (`app.py`)](#streamlit-app-apppy)
@@ -33,8 +35,9 @@ An end-to-end machine learning project for clinical heart disease risk screening
 - **Clinical-Safety First:** Missing a true heart disease case (False Negative) carries far higher risk than flagging a healthy patient for follow-up (False Positive). Modeling therefore prioritizes **Recall**, **F2-score**, and a decision threshold tuned to catch **at least 97% of sick patients** over raw accuracy alone. Risk percentages are **calibrated**, so a shown "30% risk" means roughly 30% of such patients have heart disease.
 - **Honest Model Selection:** Six models (Logistic Regression, SVM, Decision Tree, Random Forest, KNN, Gradient Boosting) are each tuned and thresholded inside **nested cross-validation** on the training set. The held-out test set is used only once, after the choice. A tuned **Random Forest** won.
 - **Leakage-Free Pipeline:** Train/test splitting happens before imputation and scaling; zero-value cleaning, KNN imputation, scaling, ordinal + one-hot encoding, the Random Forest, and the decision threshold are bundled into a single `joblib` pipeline (`models/heart_disease_pipeline.joblib`), built from `models/selected_model.json` with no hand-copied settings.
+- **Explainable Predictions:** every risk is broken down with exact SHAP values: risk points each input adds or removes versus a healthy reference person, adding up exactly to the risk shown.
 - **Two Web Interfaces:**
-  - **CardioScreen (Flask + Vanilla JS/HTML/CSS):** Single-patient risk assessment with live BPM heart animation, baseline-perturbation factor explanations, bulk CSV upload (up to 5,000 rows), SQLite prediction history & CSV export, summary dashboard, and model diagnostics.
+  - **CardioScreen (Flask + Vanilla JS/HTML/CSS):** Single-patient risk assessment with live BPM heart animation, exact SHAP explanations for every prediction, bulk CSV upload (up to 5,000 rows), SQLite prediction history & CSV export, summary dashboard, and model diagnostics.
   - **Streamlit Dashboard (`app.py`):** 3-tab interactive app for single-patient prediction, bulk CSV scoring, and model comparison/feature importance exploration.
 
 ---
@@ -129,8 +132,39 @@ Implemented in [`model_selection.py`](model_selection.py) and documented in [`mo
   With only 102 sick and 82 healthy test patients, one patient moves recall by ~1%, so the ranges are wide. Differences smaller than these ranges between models or versions should not be read as real improvements.
 - **Stability Check ([`cross_validation.py`](cross_validation.py)):** refits the exact deployed settings in 5-fold, 10-fold, and 5x5 repeated stratified CV on all 918 patients (`models/cv_selected_*.csv`). Across 25 splits: mean Recall `0.973`, Specificity `0.629`, F2 `0.922`, ROC-AUC `0.926` — about 14 of 508 sick patients missed per pass (21 before calibration), at the cost of more false alarms (specificity 0.687 before).
 - **Top predictors** (permutation importance, `models/permutation_importance.csv`): `ST_Slope`, `ChestPainType`, `Oldpeak`, `Sex`, `ExerciseAngina`.
+
+### 5. Explanations with SHAP
+
+Implemented in [`explanations.py`](explanations.py) (used by both apps for every prediction) and [`shap_analysis.py`](shap_analysis.py) (model-wide summary):
+
+- **Exact Shapley values, no extra dependency.** The deployed model is a full pipeline (zero cleaning → KNN imputation → encoding → five calibrated forests averaged), which SHAP's tree explainers cannot see through. With 11 inputs there are only 2¹¹ = 2,048 input combinations, so the Shapley values are computed **exactly** on the calibrated risk the user sees.
+- **What a patient sees:** a healthy reference person scores **3.6%**; each input adds or removes risk points, and **reference + all contributions = the patient's risk, exactly** (largest error over 184 test patients: 1e-16). Effects of inputs acting together are shared fairly — unlike the previous one-input-at-a-time method, whose numbers did not add up.
+- **Example (58-year-old man, asymptomatic chest pain, flat ST slope):** 3.6% reference → ST slope +29.6, chest pain type +20.3, ST depression +8.5, max heart rate +7.6, exercise angina +7.3, sex +6.5, … = **95.8%**.
+- **Across the 184 test patients** (mean |SHAP|, risk points): ST slope 18.2, chest pain type 11.9, sex 4.7, max heart rate 3.9, ST depression 3.8, exercise angina 3.5, age 1.8, fasting blood sugar 1.6, cholesterol 1.1, resting BP 1.0, resting ECG 0.5. Plot: [`visualizations/shap_summary.png`](visualizations/shap_summary.png).
+- **Cost:** 2,048 model calls per explanation (~0.4–1.3 s locally). The what-if simulator skips the explanation, so sliders stay fast.
+
+### 6. Fairness Check (Sex & Age)
+
+Implemented in [`fairness_check.py`](fairness_check.py). The test set holds only 6 sick women, too few to judge, so every one of the 918 patients is scored 5 times by a copy of the deployed pipeline that never saw them (5x5 repeated CV; preprocessing and calibration refit in every fold). Ranges are 95% Wilson intervals.
+
+| Group | Sick / healthy | Sick caught (recall) | Healthy cleared (specificity) | Predicted risk (avg) | Observed rate |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| All patients | 508 / 410 | 97.2% (95–98%) | 62.9% (58–68%) | 55.9% | 55.3% |
+| Women | 50 / 143 | 95.2% (87–99%) | 64.5% (56–72%) | **34.5%** | **25.9%** |
+| Men | 458 / 267 | 97.5% (96–99%) | 62.0% (56–68%) | 61.6% | 63.2% |
+| Age < 45 | 58 / 120 | 97.9% (91–100%) | 79.3% (71–86%) | 33.4% | 32.6% |
+| Age 45–54 | 139 / 154 | 96.7% (92–99%) | 68.6% (61–76%) | 49.5% | 47.4% |
+| Age 55–64 | 239 / 105 | 97.0% (94–99%) | 45.5% (37–55%) | 68.5% | 69.5% |
+| Age 65+ | 72 / 31 | 98.6% (93–100%) | **29.7%** (16–47%) | 70.8% | 69.9% |
+
+Chart: [`visualizations/fairness_by_group.png`](visualizations/fairness_by_group.png). Findings and decisions:
+
+- **Safety is equal across groups.** Recall is 95–99% everywhere and all ranges overlap. Women's 95.2% is the lowest point estimate but rests on only 50 sick women (range 87–99%); it should be monitored with more data.
+- **Women's risk is over-estimated** by about 9 points on average (34.5% predicted vs 25.9% observed, outside the observed rate's 20–33% range). This errs on the side of caution. Recalibrating women separately would lower their percentages and therefore their catch rate — already the lowest, and tuned on just 50 sick women — so it was **not** done; it is disclosed instead.
+- **Older patients carry most false alarms:** about 70% of healthy patients aged 65+ (and 55% aged 55–64) are flagged. Their risk percentages are accurate (70.8% predicted vs 69.9% observed), so the model is not biased against them: healthy older people genuinely show more risk signs on these tests. For screening this is acceptable, but it means more follow-up tests for older patients.
+- Sex is a model input and a real clinical risk factor (SHAP: men get about +7 risk points); the check above confirms this does not translate into worse protection for either sex.
 - **Deployment Pipeline ([`save_model.py`](save_model.py)):** reads `models/selected_model.json`, combines `replace_invalid_zeros`, `build_preprocessor()`, the calibrated Random Forest, and `FixedThresholdClassifier(threshold=0.20)` into [`models/heart_disease_pipeline.joblib`](models/heart_disease_pipeline.joblib) (~9 MB: five calibrated forests), so raw patient inputs (including `0` for unknown `RestingBP` or `Cholesterol`) can be scored directly. It also writes the test results and feature importance that both apps display.
-- **Known limitations:** specificity is moderate (roughly 1 in 3 healthy patients is flagged for follow-up — the price of catching ~97% of sick patients); the data is 918 patients from 1980s hospital records, merged from five sources, with no external validation; fairness across sex and age groups is not yet checked.
+- **Known limitations:** specificity is moderate (roughly 1 in 3 healthy patients is flagged for follow-up — the price of catching ~97% of sick patients); the data is 918 patients from 1980s hospital records, merged from five sources, with no external validation; women's risk is over-estimated by ~9 points and older patients get most false alarms (see section 6).
 
 ---
 
@@ -141,7 +175,7 @@ Implemented in [`model_selection.py`](model_selection.py) and documented in [`mo
 A full-stack Flask application serving [`templates/index.html`](templates/index.html) with [`static/style.css`](static/style.css) and [`static/script.js`](static/script.js).
 
 - **Tabs & Features:**
-  - **Assessment:** Interactive form with preset patient profiles (`Low-risk`, `Mixed`, `High-risk`), synchronized sliders, live heart-rate BPM animation, risk band (`Low risk`, `Elevated risk`, `High risk`), patient-specific feature contribution analysis (comparing each input against a healthy baseline), and tailored guidance.
+  - **Assessment:** Interactive form with preset patient profiles (`Low-risk`, `Mixed`, `High-risk`), synchronized sliders, live heart-rate BPM animation, risk band (`Low risk`, `Elevated risk`, `High risk`), patient-specific SHAP explanation (risk points each input adds or removes versus a healthy reference person, adding up exactly to the shown risk), and tailored guidance.
   - **Bulk:** Upload a CSV (up to 5,000 rows; sample template provided via [`sample_patients_bulk.csv`](sample_patients_bulk.csv)) for batch risk scoring.
   - **Dashboard:** Live aggregate metrics and risk breakdown across saved predictions.
   - **History:** SQLite-backed (`history.db`, auto-created at runtime) prediction log with individual deletion, clear-all, and CSV export.
@@ -161,7 +195,7 @@ A full-stack Flask application serving [`templates/index.html`](templates/index.
 
 A 3-tab Streamlit dashboard configured via [`.streamlit/config.toml`](.streamlit/config.toml):
 
-1. **Single Patient Assessment:** Clinical input form, predicted risk probability vs. tuned threshold (`20%`), risk level, and patient-specific factor impact breakdown.
+1. **Single Patient Assessment:** Clinical input form, predicted risk probability vs. tuned threshold (`20%`), risk level, and patient-specific SHAP breakdown that adds up exactly to the shown risk.
 2. **Bulk Prediction (CSV):** Upload batch patient CSVs or test with `sample_patients_bulk.csv` and download scored results.
 3. **Model & Feature Insights:** Displays the selected Random Forest's settings and test metrics, the nested cross-validation comparison of all 6 models, and permutation feature importance.
 
@@ -181,6 +215,9 @@ heart disease prediction/
 ├── cholesterol_indicator_check.py  # Evidence for NOT adding a cholesterol-missing flag (shortcut learning)
 ├── cross_validation.py             # Stability check of the selected model (5-fold, 10-fold, 5x5)
 ├── save_model.py                   # Builds, verifies & reports the end-to-end joblib pipeline
+├── explanations.py                 # Exact SHAP values per patient (shared by both apps)
+├── shap_analysis.py                # Model-wide SHAP summary on the test patients
+├── fairness_check.py               # Recall, specificity & calibration by sex and age group
 ├── flask_app.py                    # CardioScreen Flask backend & SQLite history API
 ├── app.py                          # Streamlit web application
 ├── Dockerfile                      # Container setup for Hugging Face Spaces / Docker hosts
@@ -203,6 +240,9 @@ heart disease prediction/
 │   ├── nested_cv_summary.csv            # Nested CV comparison of all 6 models
 │   ├── nested_cv_folds.csv              # Per-fold nested CV scores
 │   ├── permutation_importance.csv       # Feature importance of the deployed model
+│   ├── shap_importance.csv              # Mean |SHAP| per input (shown in both apps)
+│   ├── shap_values_test.csv             # SHAP values for every test patient
+│   ├── fairness_report.csv              # Fairness check by sex and age group
 │   ├── confidence_intervals.csv         # 95% confidence intervals for the test results
 │   ├── calibration_report.csv           # Calibration metrics per variant
 │   └── cv_selected_*.csv                # Stability check reports
@@ -301,4 +341,12 @@ python confidence_intervals.py
 
 # 7. Stability check of the selected model (5-fold, 10-fold, 5x5 repeated CV)
 python cross_validation.py
+
+# 8. Model-wide SHAP summary (~2 minutes)
+#    -> models/shap_importance.csv, visualizations/shap_summary.png
+python shap_analysis.py
+
+# 9. Fairness check by sex and age (~4 minutes)
+#    -> models/fairness_report.csv, visualizations/fairness_by_group.png
+python fairness_check.py
 ```

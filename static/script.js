@@ -210,6 +210,11 @@ function renderResult(r, data) {
     <div class="ruler-ends"><span>0%</span><span>100%</span></div>`;
 
   html += '<div class="factors">';
+  if (r.reference_percent !== null && r.reference_percent !== undefined) {
+    html += `<p class="shap-note">How this risk is built up (SHAP): a healthy reference person scores
+      <strong>${r.reference_percent}%</strong>. Each input below adds or removes points, and together they add up to
+      this patient's <strong>${risk}%</strong>.</p>`;
+  }
   html += increasing.length
     ? `<h3>What raised the risk</h3><ul>${increasing.map((f) => factorItem(f, maxImpact)).join("")}</ul>`
     : "<h3>What raised the risk</h3><p class='note'>No input raised the risk noticeably compared with a low-risk reference patient.</p>";
@@ -255,7 +260,7 @@ function onSimInput(event) {
 
 async function runSimulation() {
   if (!lastResult) return;
-  const payload = { ...lastData, save: false };
+  const payload = { ...lastData, save: false, explain: false };
   SIM_FIELDS.forEach((f) => { payload[f.name] = $("#sim-" + f.name).value; });
   const ticket = ++simCounter;
   try {
@@ -553,6 +558,29 @@ async function loadModelInfo() {
         <span>${esc(f.Feature)}</span>
         <div class="bar"><b style="width:${Math.max(2, (Math.max(f.ROC_AUC_Importance, 0) / top) * 100)}%"></b></div>
         <span class="val">${f.ROC_AUC_Importance.toFixed(3)}</span></div>`).join("");
+    }
+    if (info.shap && info.shap.length) {
+      const top = info.shap[0].Mean_Abs_SHAP;
+      html += `<h3>SHAP: average impact on a patient's risk</h3>
+        <p class="ci-note">Risk points each input moves a typical test patient, compared with a healthy reference person.</p>` +
+        info.shap.map((f) => `<div class="imp">
+        <span>${esc(f.Feature)}</span>
+        <div class="bar"><b style="width:${Math.max(2, (f.Mean_Abs_SHAP / top) * 100)}%"></b></div>
+        <span class="val">${(f.Mean_Abs_SHAP * 100).toFixed(1)} pts</span></div>`).join("");
+    }
+    if (info.fairness && info.fairness.length) {
+      const range = (v, lo, hi) => `${pct(v)} <small>(${Math.round(lo * 100)}–${Math.round(hi * 100)}%)</small>`;
+      const rows = info.fairness.map((g) => `<tr><td>${esc(g.Group)}</td><td class="num">${g.Sick} / ${g.Healthy}</td>
+        <td class="num">${range(g.Recall, g.Recall_Low, g.Recall_High)}</td>
+        <td class="num">${range(g.Specificity, g.Specificity_Low, g.Specificity_High)}</td>
+        <td class="num">${pct(g.Mean_Predicted_Risk)}</td><td class="num">${pct(g.Observed_Disease_Rate)}</td></tr>`).join("");
+      html += `<h3>Fairness check: women vs men and across ages</h3>
+        <p class="ci-note">Each patient scored by a model that never saw them (repeated cross-validation, all 918 patients). Ranges are 95% intervals.</p>
+        <div class="table-wrap"><table><thead><tr><th>Group</th><th class="num">Sick / healthy</th><th class="num">Sick caught</th>
+        <th class="num">Healthy cleared</th><th class="num">Predicted risk</th><th class="num">Observed rate</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+        <p class="ci-note">Sick patients are caught at a similar rate in every group. Women's risk is over-estimated on average (errs on the side of caution).
+        Older patients receive most false alarms, while their risk percentages stay accurate.</p>`;
     }
     box.innerHTML = html || '<div class="empty-state">No model reports found in the models folder.</div>';
   } catch (err) {

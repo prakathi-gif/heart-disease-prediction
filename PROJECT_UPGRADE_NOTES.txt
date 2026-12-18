@@ -1,6 +1,6 @@
 ================================================================================
 HEART DISEASE PREDICTION (CardioScreen) - PROJECT UPGRADE NOTES
-Last updated: 2026-12-18 (steps 1-6 done)
+Last updated: 2026-12-18 (steps 1-8 done)
 ================================================================================
 
 This file explains what the project is, what was changed during the upgrade
@@ -178,8 +178,61 @@ CHANGE 6 - Gradient boosting tested against the Random Forest: NOT chosen
           Deployed model unchanged; the apps' comparison table now lists
           all 6 models.
 
+CHANGE 7 - SHAP explanations  (explanations.py, shap_analysis.py, new)
+  Before: each app explained a prediction by swapping ONE input at a time
+          to a healthy value. The numbers did not add up to the risk shown,
+          and effects of inputs acting together were missed or double
+          counted. The healthy reference patient was copied in both apps.
+  Why not the shap library: the deployed model is a whole pipeline
+          (imputation, encoding, 5 calibrated forests averaged); SHAP's
+          tree explainer cannot explain the calibrated % the user sees, and
+          the library would add a heavy dependency to the Render build.
+  After:  exact Shapley values (the maths behind SHAP) over the 11 inputs:
+          2^11 = 2048 combinations, so they are exact, not approximated.
+          reference risk (3.6%) + contributions = patient's risk, exactly
+          (max error 1e-16 over 184 test patients). One shared module,
+          explanations.py, used by both apps (duplicate removed).
+          Model pages show the mean |SHAP| per input; shap_analysis.py
+          writes visualizations/shap_summary.png.
+  Result:  biggest drivers across test patients (risk points): ST slope
+          18.2, chest pain type 11.9, sex 4.7, max HR 3.9, Oldpeak 3.8,
+          exercise angina 3.5; cholesterol 1.1, resting BP 1.0, ECG 0.5.
+  Also:   apps now run the model once per request (yes/no computed from
+          the risk with the same >= threshold rule; verified identical on
+          all 918 patients). What-if simulator skips the explanation.
+          Prediction + explanation ~1.3 s locally (was 1.9 s).
+
+CHANGE 8 - Fairness check by sex and age  (fairness_check.py, new)
+  Why:    a model can look good overall and still fail one group - e.g.
+          miss more sick women. The test set has only 6 sick women, so all
+          918 patients were scored by models that never saw them (5x5
+          repeated CV, deployed settings), with 95% Wilson ranges.
+  Result:            Sick caught      Healthy cleared  Predicted / observed
+            Women    95.2% (87-99)    64.5% (56-72)    34.5% / 25.9%
+            Men      97.5% (96-99)    62.0% (56-68)    61.6% / 63.2%
+            <45      97.9% (91-100)   79.3% (71-86)    33.4% / 32.6%
+            45-54    96.7% (92-99)    68.6% (61-76)    49.5% / 47.4%
+            55-64    97.0% (94-99)    45.5% (37-55)    68.5% / 69.5%
+            65+      98.6% (93-100)   29.7% (16-47)    70.8% / 69.9%
+  Findings and decisions:
+    - Safety (sick caught) is equal across groups; all ranges overlap.
+      Women's 95.2% rests on only 50 sick women - monitor, not fixable now.
+    - Women's risk % is over-estimated by ~9 points. Errs on the side of
+      caution; recalibrating women separately would lower their catch
+      rate (already the lowest) using just 50 sick women, so NOT done -
+      disclosed in the apps and README instead.
+    - Healthy older patients get most false alarms (~70% of healthy 65+
+      flagged) but their risk % is accurate, so the model is not biased:
+      older healthy people show more risk signs. Acceptable for screening.
+  Both apps' model pages now show this table and the findings.
+  No model change.
+
 Files added:    model_selection.py, confidence_intervals.py,
                 cholesterol_indicator_check.py, calibration_check.py,
+                explanations.py, shap_analysis.py, fairness_check.py,
+                models/shap_*.csv, models/fairness_report.csv,
+                visualizations/fairness_by_group.png,
+                visualizations/shap_summary.png,
                 models/calibration_report.csv,
                 visualizations/calibration_curve.png,
                 random_forest_selection_rationale.txt,
@@ -232,6 +285,8 @@ set to github.com/prakathi-gif/heart-disease-prediction):
       python save_model.py
       python confidence_intervals.py
       python cross_validation.py    (optional stability check)
+      python shap_analysis.py       (model-wide SHAP summary)
+      python fairness_check.py      (fairness by sex and age)
 
   Important: keep scikit-learn at 1.9.1 (pinned in requirements). The saved
   .joblib model must be loaded with the same version that created it.
@@ -240,7 +295,7 @@ set to github.com/prakathi-gif/heart-disease-prediction):
 --------------------------------------------------------------------------------
 5. WHAT IS STILL REMAINING
 --------------------------------------------------------------------------------
-The upgrade plan has 10 steps. Steps 1 to 6 are done; 7 to 10 remain.
+The upgrade plan has 10 steps. Steps 1 to 8 are done; 9 and 10 remain.
 
   [DONE] 1. Fix category encoding (one-hot)
   [DONE] 2. Honest model selection with nested CV (Random Forest chosen)
@@ -251,10 +306,10 @@ The upgrade plan has 10 steps. Steps 1 to 6 are done; 7 to 10 remain.
           re-chosen (0.20); 97% recall target now met
   [DONE] 6. Gradient boosting tested (HistGradientBoosting, nested CV) -
           came second; Random Forest kept
-  [ ]  7. SHAP explanations - replace the one-feature-at-a-time explanation
-          in the apps with proper SHAP values.
-  [ ]  8. Fairness check - compare missed patients and false alarms for men
-          vs women and across age groups.
+  [DONE] 7. SHAP explanations - exact Shapley values in both apps
+  [DONE] 8. Fairness check - equal safety across sex and age; women's risk
+          over-estimated ~9 pts and older patients get most false alarms
+          (both disclosed; no model change)
   [ ]  9. Engineering cleanup - automated tests (pytest), pin all library
           versions, remove the explanation logic duplicated in app.py and
           flask_app.py.

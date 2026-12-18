@@ -134,5 +134,7 @@ Saved artifacts:
 - models/confidence_intervals.csv    95% confidence intervals for the test results
 - models/cv_selected_*.csv           stability check per split
 - models/permutation_importance.csv  feature importance of the deployed model
+- models/shap_importance.csv         mean |SHAP| per input (exact Shapley values)
+- models/fairness_report.csv         recall / specificity / calibration by sex & age
 - models/heart_disease_pipeline.joblib  deployed end-to-end pipeline (~9 MB)
 ================================================================================

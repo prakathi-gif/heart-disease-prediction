@@ -88,7 +88,9 @@ cross-validation recall lies inside the test-set confidence interval.
 
 Most important inputs (permutation importance, ROC-AUC drop when shuffled):
   ST_Slope 0.096, ChestPainType 0.037, Oldpeak 0.013, Sex 0.011,
-  ExerciseAngina 0.011. Cholesterol contributes almost nothing (0.002),
+  ExerciseAngina 0.011. Exact SHAP values agree (mean risk points moved:
+  ST slope 18.2, chest pain type 11.9, sex 4.7, max HR 3.9, Oldpeak 3.8).
+  Cholesterol contributes almost nothing (0.002),
   consistent with 19% of its values being missing (stored as 0).
   A "cholesterol missing" flag was tested and rejected: the missing values
   all come from one source hospital, so the flag learns the hospital, not
@@ -101,7 +103,11 @@ Most important inputs (permutation importance, ROC-AUC drop when shuffled):
     misses ~14 of 508 sick patients per pass (21 before), but clears only
     ~63% of healthy patients (69% before) - roughly 3-4 extra false alarms
     per extra sick patient caught. Deliberate for a screening tool.
-  - Not yet checked for fairness across sex and age groups.
+  - Fairness (fairness_check.py): sick patients are caught equally well
+    across sex and age (95-99%). Women's risk % is over-estimated by ~9
+    points (cautious; not recalibrated, as that would lower their catch
+    rate on only 50 sick women). ~70% of healthy patients aged 65+ are
+    flagged, though their risk % is accurate.
   - 918 patients from 1980s hospital records, merged from five sources, never
     validated at a new hospital. Not suitable for real clinical use.
 ================================================================================
