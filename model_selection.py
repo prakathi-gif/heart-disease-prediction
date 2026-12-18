@@ -25,7 +25,7 @@ import pandas as pd
 import sklearn
 from sklearn.base import BaseEstimator, clone
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -140,6 +140,9 @@ def _plain_estimator(name: str, random_state: int) -> BaseEstimator:
         return KNeighborsClassifier()
     if name == "Decision Tree":
         return DecisionTreeClassifier(random_state=random_state)
+    if name == "Gradient Boosting":
+        # scikit-learn's histogram-based boosting (same algorithm family as LightGBM).
+        return HistGradientBoostingClassifier(max_iter=200, random_state=random_state)
     raise ValueError(f"Unknown model name: {name}")
 
 
@@ -180,6 +183,14 @@ def param_grid(name: str) -> dict[str, list] | list[dict[str, list]]:
             "min_samples_leaf": [1, 5, 10, 20],
             "class_weight": [None, {0: 1, 1: 2}],
         }
+    if name == "Gradient Boosting":
+        return {
+            "learning_rate": [0.03, 0.1],
+            "max_leaf_nodes": [7, 15, 31],
+            "min_samples_leaf": [10, 20, 40],
+            "l2_regularization": [0.0, 1.0],
+            "class_weight": [None, {0: 1, 1: 2}],
+        }
     raise ValueError(f"Unknown model name: {name}")
 
 
@@ -189,6 +200,7 @@ MODEL_NAMES = [
     "Random Forest",
     "KNN Classifier",
     "Decision Tree",
+    "Gradient Boosting",
 ]
 
 

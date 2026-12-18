@@ -1,6 +1,6 @@
 ================================================================================
 HEART DISEASE PREDICTION (CardioScreen) - PROJECT UPGRADE NOTES
-Last updated: 2026-12-18 (steps 1-5 done)
+Last updated: 2026-12-18 (steps 1-6 done)
 ================================================================================
 
 This file explains what the project is, what was changed during the upgrade
@@ -161,6 +161,23 @@ CHANGE 5 - Calibration check and fix  (calibration_check.py, new)
     the right side of the trade for a screening tool.
   Also: model file grew to ~9 MB (calibration keeps five forests).
 
+CHANGE 6 - Gradient boosting tested against the Random Forest: NOT chosen
+  Why test it: gradient boosting is often the strongest model family for
+          table data, so a complete comparison must include it.
+  How:    scikit-learn's HistGradientBoostingClassifier (same algorithm as
+          LightGBM; no new library for deployment) added as a 6th model in
+          model_selection.py, tuned in the same nested CV on the same folds
+          (learning rate, tree size, leaf size, L2 penalty, class weight).
+  Result (734 training patients, 97% recall target):
+             Random Forest      F2 0.927  missed 11  false alarms 111  AUC 0.928
+             Gradient Boosting  F2 0.920  missed 10  false alarms 132  AUC 0.926
+  Decision: keep the Random Forest. Boosting caught 1 more sick patient
+          but wrongly flagged 21 more healthy people; the F2 gap is within
+          noise. Its tuning always chose the most regularised settings - a
+          sign 734 patients are too few for boosting to pay off.
+          Deployed model unchanged; the apps' comparison table now lists
+          all 6 models.
+
 Files added:    model_selection.py, confidence_intervals.py,
                 cholesterol_indicator_check.py, calibration_check.py,
                 models/calibration_report.csv,
@@ -223,7 +240,7 @@ set to github.com/prakathi-gif/heart-disease-prediction):
 --------------------------------------------------------------------------------
 5. WHAT IS STILL REMAINING
 --------------------------------------------------------------------------------
-The upgrade plan has 10 steps. Steps 1 to 5 are done; 6 to 10 remain.
+The upgrade plan has 10 steps. Steps 1 to 6 are done; 7 to 10 remain.
 
   [DONE] 1. Fix category encoding (one-hot)
   [DONE] 2. Honest model selection with nested CV (Random Forest chosen)
@@ -232,8 +249,8 @@ The upgrade plan has 10 steps. Steps 1 to 5 are done; 6 to 10 remain.
           (shortcut learning; see CHANGE 4)
   [DONE] 5. Calibration check - sigmoid calibration applied, threshold
           re-chosen (0.20); 97% recall target now met
-  [ ]  6. Gradient boosting (LightGBM / CatBoost) tuned with Optuna, compared
-          against the Random Forest.
+  [DONE] 6. Gradient boosting tested (HistGradientBoosting, nested CV) -
+          came second; Random Forest kept
   [ ]  7. SHAP explanations - replace the one-feature-at-a-time explanation
           in the apps with proper SHAP values.
   [ ]  8. Fairness check - compare missed patients and false alarms for men

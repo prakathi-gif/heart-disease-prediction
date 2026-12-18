@@ -41,6 +41,9 @@ Search spaces:
                            class_weight (300 trees)
   KNN Classifier         : n_neighbors, weights, p
   Decision Tree          : max_depth, min_samples_leaf, class_weight
+  Gradient Boosting      : learning_rate, max_leaf_nodes, min_samples_leaf,
+                           l2_regularization, class_weight (200 rounds;
+                           scikit-learn HistGradientBoostingClassifier)
 
 --------------------------------------------------------------------------------
 3. NESTED CROSS-VALIDATION RESULTS (target recall 0.97, selected setting)
@@ -49,6 +52,7 @@ Mean over 5 outer folds; Missed / False alarms summed over all 734 patients.
 
 Model                    F2 (mean+/-std)   Recall  Specif.  Accuracy  ROC-AUC  Missed  False alarms
 Random Forest            0.9274 +/- 0.025  0.9729  0.6616   0.8338    0.9275     11      111
+Gradient Boosting        0.9201 +/- 0.022  0.9754  0.5976   0.8065    0.9259     10      132
 Support Vector Machine   0.9168 +/- 0.024  0.9804  0.5458   0.7861    0.9118      8      149
 Logistic Regression      0.9136 +/- 0.023  0.9730  0.5642   0.7902    0.9128     11      143
 Decision Tree            0.9115 +/- 0.022  0.9680  0.5762   0.7929    0.9137     13      139
@@ -64,7 +68,11 @@ KNN Classifier           0.9114 +/- 0.014  0.9681  0.5764   0.7929    0.9116    
 Decision Tree            0.9090 +/- 0.021  0.9631  0.5855   0.7943    0.9137     15      136
 
 Reading the tables:
-- All five models are close on F2; the Random Forest lead over the SVM
+- Gradient boosting (added later, same folds) came second: 1 fewer missed
+  patient than the Random Forest over 734 patients, but 21 more false
+  alarms; its F2 deficit (-0.0073) is within noise (paired SE ~0.007).
+  Not chosen. (It was not part of the 0.95-target run below.)
+- All models are close on F2; the Random Forest lead over the SVM
   (0.0106) is smaller than the uncertainty of that difference (~0.016).
 - The Random Forest separates sick from healthy best (ROC-AUC 0.9275), so at
   the same number of missed patients (11) it raises far fewer false alarms

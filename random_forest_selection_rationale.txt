@@ -43,12 +43,21 @@ Nested CV, target recall 97% (honest estimates over all 734 patients):
   Logistic Regression      11         143           56.4%       0.913   0.914
   Decision Tree            13         139           57.6%       0.914   0.912
   KNN Classifier           10         153           53.4%       0.912   0.911
+  Gradient Boosting        10         132           59.8%       0.926   0.920
 
-  - Best F2-score and best ROC-AUC of all five models.
+  - Best F2-score and best ROC-AUC of all six models.
   - Same number of missed patients as Logistic Regression (11) and the SVM at
     a 95% target (11), with 26-32 fewer false alarms.
   - It separates sick from healthy best, so whatever safety level is chosen,
     it pays the smallest false-alarm price for it.
+
+Random Forest vs Gradient Boosting (the usual strongest family on tables):
+  - Boosting missed 1 fewer sick patient (10 vs 11 of 406) but raised 21
+    more false alarms (132 vs 111); F2 0.920 vs 0.927, ROC-AUC 0.926 vs
+    0.928. Within noise on F2, clearly worse on false alarms.
+  - Its tuning always picked the most regularised settings (7-15 leaves,
+    learning rate 0.03, 20-40 patients per leaf): with 734 patients there
+    is too little data for boosting's extra flexibility to pay off.
 
 Random Forest vs SVM specifically:
   - SVM can reach the fewest misses (8), but costs 38 more false alarms than

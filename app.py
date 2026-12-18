@@ -594,7 +594,7 @@ if model_info_tab.open:
                         if config.get("calibration") else "None (raw model probabilities)"
                     ),
                     "Safety decision threshold": f"`{config['threshold']:.2f}` (`{threshold_pct:.0f}%`, chosen by cross-validation to catch `>= {target_recall_pct:.0f}%` of sick patients)",
-                    "How it was chosen": "Nested cross-validation on the 734 training patients: all 5 candidate models tuned and thresholded fairly, winner by mean F2-score. The test set was not used for any decision.",
+                    "How it was chosen": "Nested cross-validation on the 734 training patients: all 6 candidate models tuned and thresholded fairly, winner by mean F2-score. The test set was not used for any decision.",
                     "Preprocessing bundled": "`replace_invalid_zeros` -> `StandardScaler` + `KNNImputer(k=5)` + `OrdinalEncoder` (Sex, ExerciseAngina, ST_Slope) + `OneHotEncoder` (ChestPainType, RestingECG)",
                     "Saved artifact": "`models/heart_disease_pipeline.joblib`",
                 },
@@ -636,7 +636,7 @@ if model_info_tab.open:
 
         summary_df = load_csv_if_exists(str(NESTED_CV_SUMMARY_PATH))
         if summary_df is not None and not summary_df.empty:
-            st.subheader("All 5 candidate models (nested cross-validation)")
+            st.subheader(f"All {len(summary_df)} candidate models (nested cross-validation)")
             st.caption(
                 "Honest estimates: every model was tuned and given its own threshold without seeing the patients it was scored on. "
                 "Mean over 5 outer folds; totals are summed over all 734 training patients."
