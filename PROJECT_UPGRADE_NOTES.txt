@@ -1,0 +1,259 @@
+================================================================================
+HEART DISEASE PREDICTION (CardioScreen) - PROJECT UPGRADE NOTES
+Last updated: 2026-12-18 (steps 1-5 done)
+================================================================================
+
+This file explains what the project is, what was changed during the upgrade
+from a "basic" to an "advanced" ML project, why each change was made, how to
+push and redeploy, and what is still left to do.
+
+For full technical detail see README.md, model_comparison_results.txt and
+random_forest_selection_rationale.txt.
+
+
+--------------------------------------------------------------------------------
+1. WHAT THE PROJECT IS
+--------------------------------------------------------------------------------
+A heart disease risk screening tool built on heart.csv (918 patients, 11
+clinical inputs such as age, chest pain type, blood pressure, cholesterol,
+max heart rate and ECG results).
+
+It contains:
+  - A machine learning pipeline: cleaning, imputation, encoding, model
+    selection, threshold tuning and a saved end-to-end model.
+  - Two web apps that use the saved model:
+      * flask_app.py  - CardioScreen (deployed on Render)
+      * app.py        - Streamlit dashboard
+  - EDA charts (data_visualization.py, heart_disease.ipynb).
+
+Because it is a screening tool, missing a sick patient (false negative) is
+treated as far worse than flagging a healthy one (false positive). The model
+is tuned to catch at least ~97% of sick patients.
+
+
+--------------------------------------------------------------------------------
+2. WHAT WAS ALREADY GOOD BEFORE THE UPGRADE
+--------------------------------------------------------------------------------
+  - No data leakage: split first, imputer and scaler fitted on training only.
+  - Invalid zeros in RestingBP and Cholesterol treated as missing values.
+  - Cost-sensitive thinking: recall, F2-score and a tuned decision threshold.
+  - Per-patient explanations in the apps.
+  - Two apps, bulk CSV scoring, prediction history, Docker, live deployment.
+
+
+--------------------------------------------------------------------------------
+3. CHANGES MADE AND WHY
+--------------------------------------------------------------------------------
+
+CHANGE 1 - Fixed the category encoding  (data_preprocessing.py)
+  Before: ChestPainType was stored as one number (ATA=0, NAP=1, ASY=2, TA=3),
+          RestingECG likewise (Normal=0, ST=1, LVH=2).
+  Problem: that tells the model the types are ordered and evenly spaced
+          (e.g. TA "more than" ASY), which is false. It especially distorts
+          distance-based models such as SVM and KNN.
+  After:  ChestPainType and RestingECG use one-hot encoding (one 0/1 column
+          per type). Sex, ExerciseAngina (yes/no) and ST_Slope (genuinely
+          ordered: Up < Flat < Down) keep single-number encoding.
+          Model inputs went from 11 to 16 columns.
+  Result: cross-validation ROC-AUC improved for every one of the 5 models.
+
+CHANGE 2 - Honest model selection with nested cross-validation
+  Before: 5 models trained with default settings, ranked by their score on
+          the 184-patient TEST set; the winner (SVM) was then tuned alone,
+          and its settings were typed into save_model.py by hand.
+  Problems:
+    - Choosing a model by its test score makes that score over-optimistic.
+      The SVM's lead was just one patient.
+    - Only the SVM was tuned, so the comparison was unfair.
+    - Hand-copied settings caused mismatches (threshold 0.18 in one report,
+      0.15 in the deployed model).
+  After:
+    - model_selection.py (new): every model gets its own grid search and its
+      own recall-targeted threshold inside nested cross-validation on the 734
+      training patients. The test set is used once, at the end, to report.
+    - The winner and its settings are saved to models/selected_model.json.
+    - save_model.py builds the deployed model from that JSON (no hand-typed
+      numbers), and also saves test results and feature importance.
+    - The recall target was raised from 95% to 97%, a safer level for
+      screening.
+  Result: a tuned Random Forest won.
+    Nested CV (734 training patients):
+      Random Forest  : 11 missed, 111 false alarms, ROC-AUC 0.928, F2 0.927
+      SVM (95% tgt.) : 11 missed, 137 false alarms, ROC-AUC 0.912, F2 0.916
+      -> Same safety level, 26 fewer healthy people wrongly flagged.
+    Held-out test set (184 patients, before calibration - see CHANGE 5):
+      Recall 95.1% (5 of 102 missed), specificity 69.5% (25 of 82 false
+      alarms), accuracy 83.7%, ROC-AUC 0.926.
+    Note: the old SVM showed "1 missed" on the test set, but that number was
+    inflated because the test set was used to choose it.
+
+CHANGE 2 (follow-up) - Switched the whole project from SVM to Random Forest
+  - Both apps' model pages now read selected_model.json, the nested CV table
+    and the new feature importance, so they always match the deployed model.
+  - cross_validation.py now checks the stability of whichever model is
+    selected (5-fold, 10-fold, 5x5 repeated CV).
+  - README.md and model_comparison_results.txt rewritten;
+    svm_selection_rationale.txt replaced by
+    random_forest_selection_rationale.txt.
+  - Removed (still in git history): model_training.py,
+    hyperparameter_tuning.py, and 10 old SVM files in models/.
+  - processed/ regenerated with the new encoding.
+
+CHANGE 3 - Confidence intervals  (confidence_intervals.py, new)
+  Before: every result was a single number (e.g. "recall 95.1%").
+  Problem: the test set has only 102 sick and 82 healthy patients; one
+          patient moves recall by ~1%, so single numbers look more precise
+          than they are, and small differences look like real improvements.
+  After:  95% confidence intervals for every test metric - Wilson interval
+          for proportions (recall, specificity, precision, accuracy),
+          bootstrap (2000 resamples) for F2 and ROC-AUC. Shown in both apps,
+          the README and the reports; stored in models/selected_model.json
+          and models/confidence_intervals.csv.
+  Result (before calibration; current values are in README section 4):
+           Recall 95.1% (89.0-97.9%) | Specificity 69.5% (58.9-78.4%)
+           Accuracy 83.7% (77.7-88.3%) | ROC-AUC 0.926 (0.882-0.961)
+  Threshold evidence (training patients only, 5x5 repeated CV): the 0.33
+  threshold catches 96.7% of sick patients; ~0.31 is needed for 97%.
+  Recorded, not applied: the threshold is re-chosen once after step 5
+  (calibration), which can change the probability scale.
+
+CHANGE 4 - Cholesterol-missing indicator: investigated and REJECTED
+          (cholesterol_indicator_check.py, new - reproduces the evidence)
+  Idea:    172 patients have cholesterol 0 (not recorded). A 0/1 "missing"
+           column might carry information.
+  Finding: all 172 sit in one contiguous block of rows (293-536) - they come
+           from one or two of the five source hospitals - and 88% of them
+           have heart disease (vs 48% of everyone else).
+  Test (5x5 repeated CV, training patients):
+             ROC-AUC all patients:          0.9267 -> 0.9309 with indicator
+             ROC-AUC cholesterol measured:  0.9261 -> 0.9265 (no real gain)
+             Same patient, cholesterol left blank:
+               without indicator 24.2% -> 25.0% risk
+               with indicator    25.4% -> 37.2% risk (crosses 33% alert line)
+  Why rejected: the indicator learns "which hospital", not medicine
+           (shortcut learning). In the apps 0 means "unknown", so a user who
+           does not know their cholesterol would be flagged for that alone.
+           Missing values stay KNN-imputed. No model change.
+
+CHANGE 5 - Calibration check and fix  (calibration_check.py, new)
+  Before: the apps showed the Random Forest's raw risk percentage, and the
+          decision threshold was 0.33.
+  Problem: random forests usually give distorted percentages. Checked on the
+          training patients (5x5 repeated CV): patients scored ~25% had only
+          a ~10% disease rate, and 60-80% scores were too low. Users read
+          these numbers as real risk, so they must be honest. The 0.33
+          threshold also caught only 96.7% of sick patients (target 97%).
+  After:  the model is wrapped in sigmoid calibration
+          (CalibratedClassifierCV, 5 folds). Chosen over isotonic by Brier
+          score and log loss (isotonic is overconfident at the extremes).
+          Because calibration changes the probability scale, the threshold
+          was re-tuned on 5 repeated-CV runs: median 0.20.
+          Plot: visualizations/calibration_curve.png
+  Result:
+    Calibration error (avg gap predicted vs real risk): 4.5 -> 3.6 points
+    on training CV, 7.3 -> 5.2 points on the test set; Brier 0.1072 -> 0.1059.
+    Stability check, 25 splits on all 918 patients:
+      recall 95.9% -> 97.3% (target now met), missed per pass 21 -> 14 of
+      508, specificity 68.7% -> 62.9%, F2 0.920 -> 0.922, ROC-AUC 0.926.
+    Held-out test set: 5 / 102 missed (same), false alarms 25 -> 31 of 82,
+      accuracy 83.7% -> 80.4%.
+    Trade-off: ~3-4 extra false alarms per extra sick patient caught -
+    the right side of the trade for a screening tool.
+  Also: model file grew to ~9 MB (calibration keeps five forests).
+
+Files added:    model_selection.py, confidence_intervals.py,
+                cholesterol_indicator_check.py, calibration_check.py,
+                models/calibration_report.csv,
+                visualizations/calibration_curve.png,
+                random_forest_selection_rationale.txt,
+                PROJECT_UPGRADE_NOTES.txt, models/selected_model.json,
+                models/nested_cv_summary.csv, models/nested_cv_folds.csv,
+                models/permutation_importance.csv, models/cv_selected_*.csv
+Files changed:  data_preprocessing.py, save_model.py, cross_validation.py,
+                app.py, flask_app.py, static/script.js, static/style.css, templates/index.html,
+                README.md, model_comparison_results.txt,
+                models/heart_disease_pipeline.joblib (now Random Forest,
+                ~9 MB instead of 79 KB), processed/*
+
+
+--------------------------------------------------------------------------------
+4. HOW TO PUSH TO GIT AND REDEPLOY
+--------------------------------------------------------------------------------
+Run these from the project folder (the GitHub remote "origin" is already
+set to github.com/prakathi-gif/heart-disease-prediction):
+
+  Step 1 - Check what will be committed
+      git status
+
+  Step 2 - Stage everything (new, changed and deleted files)
+      git add -A
+
+  Step 3 - Commit
+      git commit -m "Switch to Random Forest chosen by nested cross-validation; one-hot encode nominal features"
+
+  Step 4 - Push
+      git push origin main
+
+  Step 5 - Redeploy on Render
+      - If auto-deploy is on for the service, Render rebuilds by itself after
+        the push. Watch the "Events" / "Logs" tab until it says "Live".
+      - If not: Render dashboard -> your CardioScreen service ->
+        "Manual Deploy" -> "Deploy latest commit".
+      - No settings need changing: same start command, same requirements,
+        and the Dockerfile works unchanged.
+
+  Step 6 - Check the live app
+      - Open https://cardioscreen-ovp8.onrender.com/api/health
+        It should show "threshold": 0.2 (it showed 0.15 with the old SVM).
+      - Open the Model tab: it should say "Random Forest".
+      - Run one prediction and one bulk CSV upload.
+
+  To rebuild the model yourself later (in this order):
+      python data_preprocessing.py --output-dir processed
+      python model_selection.py     (about 5 minutes)
+      python calibration_check.py   (about 2 minutes; sets calibration + threshold)
+      python save_model.py
+      python confidence_intervals.py
+      python cross_validation.py    (optional stability check)
+
+  Important: keep scikit-learn at 1.9.1 (pinned in requirements). The saved
+  .joblib model must be loaded with the same version that created it.
+
+
+--------------------------------------------------------------------------------
+5. WHAT IS STILL REMAINING
+--------------------------------------------------------------------------------
+The upgrade plan has 10 steps. Steps 1 to 5 are done; 6 to 10 remain.
+
+  [DONE] 1. Fix category encoding (one-hot)
+  [DONE] 2. Honest model selection with nested CV (Random Forest chosen)
+  [DONE] 3. Confidence intervals (recall 95.1%, 95% CI 89.0-97.9%)
+  [DONE] 4. Cholesterol-missing indicator - tested and rejected
+          (shortcut learning; see CHANGE 4)
+  [DONE] 5. Calibration check - sigmoid calibration applied, threshold
+          re-chosen (0.20); 97% recall target now met
+  [ ]  6. Gradient boosting (LightGBM / CatBoost) tuned with Optuna, compared
+          against the Random Forest.
+  [ ]  7. SHAP explanations - replace the one-feature-at-a-time explanation
+          in the apps with proper SHAP values.
+  [ ]  8. Fairness check - compare missed patients and false alarms for men
+          vs women and across age groups.
+  [ ]  9. Engineering cleanup - automated tests (pytest), pin all library
+          versions, remove the explanation logic duplicated in app.py and
+          flask_app.py.
+  [ ] 10. Advanced extras (optional) - MLflow experiment tracking, GitHub
+          Actions CI, decision curve analysis, validation on data from other
+          hospitals.
+
+Resolved in step 5: the threshold now meets the 97% recall target (0.33 on
+uncalibrated scores caught 96.7%; 0.20 on calibrated scores catches 97.3-97.7%).
+
+--------------------------------------------------------------------------------
+6. LIMITATIONS (IMPORTANT FOR INTERVIEWS / REPORTS)
+--------------------------------------------------------------------------------
+  - 918 patients from 1980s hospital records, merged from 5 sources.
+  - Never tested on patients from a new hospital.
+  - Specificity is moderate: about 1 in 3 healthy patients is flagged for
+    follow-up - the price of catching ~97% of sick patients.
+  - Not a medical device. For education and portfolio use only.
+================================================================================

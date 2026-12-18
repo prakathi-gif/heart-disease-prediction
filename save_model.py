@@ -5,50 +5,57 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import json
+
 import joblib
+import numpy as np
 import pandas as pd
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.metrics import accuracy_score, confusion_matrix, recall_score, roc_auc_score
+from sklearn.inspection import permutation_importance
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    f1_score,
+    fbeta_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 from sklearn.model_selection import FixedThresholdClassifier, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer
-from sklearn.svm import SVC
 
-from data_preprocessing import (
-    TARGET_COLUMN,
-    build_preprocessor,
-    load_data,
-    replace_invalid_zeros,
+from data_preprocessing import TARGET_COLUMN, load_data
+from model_selection import (
+    SELECTED_MODEL_PATH,
+    build_pipeline,
+    estimator_from_config,
+    load_selected_model,
 )
 
 DEFAULT_MODEL_PATH = Path("models/heart_disease_pipeline.joblib")
-TUNED_SVC_PARAMS: dict[str, object] = {
-    "kernel": "rbf",
-    "C": 1.0,
-    "gamma": 0.1,
-    "class_weight": {0: 1, 1: 1},
-}
-TUNED_THRESHOLD = 0.15
+IMPORTANCE_PATH = Path("models/permutation_importance.csv")
 
 
-def build_complete_pipeline(random_state: int = 42) -> Pipeline:
-    """Create the complete end-to-end pipeline from raw CSV features to prediction."""
-    calibrated_svc = CalibratedClassifierCV(
-        SVC(**TUNED_SVC_PARAMS, random_state=random_state),
-        cv=3,
-        ensemble=False,
-    )
+def build_complete_pipeline(
+    random_state: int = 42,
+    config_path: str | Path = SELECTED_MODEL_PATH,
+) -> Pipeline:
+    """Create the end-to-end pipeline for the model chosen by model_selection.py.
+
+    The model type, hyperparameters and decision threshold all come from
+    selected_model.json, so nothing is copied by hand.
+    """
+    path = Path(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"{path} not found. Run `python model_selection.py` first to choose the model."
+        )
+    config = load_selected_model(path)
+    estimator = estimator_from_config(config, random_state=random_state)
     classifier = FixedThresholdClassifier(
-        estimator=calibrated_svc,
-        threshold=TUNED_THRESHOLD,
+        estimator=estimator, threshold=float(config["threshold"])
     )
-    return Pipeline(
-        steps=[
-            ("zero_cleaner", FunctionTransformer(replace_invalid_zeros, validate=False)),
-            ("preprocessor", build_preprocessor()),
-            ("classifier", classifier),
-        ]
-    )
+    pipeline = build_pipeline(classifier)
+    return pipeline
 
 
 def train_and_save_pipeline(
@@ -77,6 +84,70 @@ def train_and_save_pipeline(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(pipeline, out_path)
     return out_path, X_test, y_test
+
+
+def record_deployed_test_results(
+    y_test: pd.Series,
+    y_pred: np.ndarray,
+    y_prob: np.ndarray,
+    config_path: str | Path = SELECTED_MODEL_PATH,
+) -> dict[str, float]:
+    """Write the saved pipeline's held-out test metrics into selected_model.json.
+
+    The apps read this block, so the numbers they display always belong to the
+    model file actually being served.
+    """
+    tn, fp, fn, tp = confusion_matrix(y_test, y_pred, labels=[0, 1]).ravel()
+    test = {
+        "Recall": recall_score(y_test, y_pred, zero_division=0),
+        "Specificity": tn / (tn + fp),
+        "Precision": precision_score(y_test, y_pred, zero_division=0),
+        "F1": f1_score(y_test, y_pred, zero_division=0),
+        "F2": fbeta_score(y_test, y_pred, beta=2, zero_division=0),
+        "Accuracy": accuracy_score(y_test, y_pred),
+        "ROC_AUC": roc_auc_score(y_test, y_prob),
+        "TP": int(tp), "FN": int(fn), "TN": int(tn), "FP": int(fp),
+        "n_positive": int(tp + fn), "n_negative": int(tn + fp),
+    }
+    path = Path(config_path)
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config["test_set"] = {k: float(v) if isinstance(v, float) else v for k, v in test.items()}
+    path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    return test
+
+
+def compute_permutation_importance(
+    pipeline: Pipeline,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    n_repeats: int = 20,
+    random_state: int = 42,
+) -> pd.DataFrame:
+    """How much ROC-AUC and recall drop when each raw input column is shuffled.
+
+    Works for any model type, because it treats the whole pipeline as a black box
+    and shuffles the original 11 inputs (not the one-hot columns).
+    """
+    scores = {}
+    for metric in ("roc_auc", "recall"):
+        result = permutation_importance(
+            pipeline, X_test, y_test, scoring=metric,
+            n_repeats=n_repeats, random_state=random_state, n_jobs=-1,
+        )
+        scores[metric] = result
+    return (
+        pd.DataFrame(
+            {
+                "Feature": X_test.columns,
+                "ROC_AUC_Importance": scores["roc_auc"].importances_mean,
+                "ROC_AUC_Std": scores["roc_auc"].importances_std,
+                "Recall_Importance": scores["recall"].importances_mean,
+                "Recall_Std": scores["recall"].importances_std,
+            }
+        )
+        .sort_values("ROC_AUC_Importance", ascending=False)
+        .reset_index(drop=True)
+    )
 
 
 def load_saved_pipeline(model_path: str | Path = DEFAULT_MODEL_PATH) -> Pipeline:
@@ -146,6 +217,12 @@ def main() -> None:
     print(f"ROC-AUC:  {roc_auc_score(y_test, y_prob):.4f}")
     print("Confusion Matrix:")
     print(confusion_matrix(y_test, y_pred))
+
+    record_deployed_test_results(y_test, y_pred, y_prob)
+    importance = compute_permutation_importance(reloaded, X_test, y_test)
+    importance.to_csv(IMPORTANCE_PATH, index=False)
+    print(f"\nPermutation importance (held-out test set) saved to: {IMPORTANCE_PATH}")
+    print(importance.round(4).to_string(index=False))
 
     # Verify raw sample prediction including a row with Cholesterol == 0.
     zero_chol_rows = X_test[X_test["Cholesterol"] == 0].head(2)

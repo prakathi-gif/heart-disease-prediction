@@ -1,0 +1,98 @@
+================================================================================
+WHY THE RANDOM FOREST WAS CHOSEN
+Project: Heart Disease Prediction
+================================================================================
+
+1. WHAT THE MODEL IS FOR
+--------------------------------------------------------------------------------
+This is a screening tool, so the two errors are not equally bad:
+  - False Negative (FN): a sick patient is told they look fine. They may skip
+    the follow-up they need. This is the dangerous error.
+  - False Positive (FP): a healthy patient is flagged. This costs an extra
+    test (ECG, stress test, echo) and some worry. Tolerable, but if it happens
+    too often clinics are overloaded and doctors stop trusting the tool.
+
+So the goals, in order:
+  (a) Catch at least ~97% of sick patients (recall).
+  (b) Among settings that do, raise as few false alarms as possible.
+  (c) Summarise both in the F2-score, which weights recall twice as heavily
+      as precision.
+
+--------------------------------------------------------------------------------
+2. HOW THE CHOICE WAS MADE (AND HOW IT USED TO BE MADE)
+--------------------------------------------------------------------------------
+Previously, five models were trained with default settings, ranked by their
+F2-score on the 184-patient test set, and the winner (an SVM) was then tuned
+on its own. Two problems:
+  - Using the test set to pick the model makes its score optimistic. The
+    SVM's lead (F2 0.9369 vs 0.9324) was one patient.
+  - Only the SVM got tuned settings, so the comparison was not fair.
+
+Now (model_selection.py), every model gets its own grid search and its own
+recall-targeted threshold inside nested cross-validation on the 734 training
+patients. The test set is used once, after the choice, only to report.
+
+--------------------------------------------------------------------------------
+3. WHY RANDOM FOREST WON
+--------------------------------------------------------------------------------
+Nested CV, target recall 97% (honest estimates over all 734 patients):
+
+                         Missed   False alarms   Specificity   ROC-AUC    F2
+  Random Forest            11         111           66.2%       0.928   0.927
+  Support Vector Machine    8         149           54.6%       0.912   0.917
+  Logistic Regression      11         143           56.4%       0.913   0.914
+  Decision Tree            13         139           57.6%       0.914   0.912
+  KNN Classifier           10         153           53.4%       0.912   0.911
+
+  - Best F2-score and best ROC-AUC of all five models.
+  - Same number of missed patients as Logistic Regression (11) and the SVM at
+    a 95% target (11), with 26-32 fewer false alarms.
+  - It separates sick from healthy best, so whatever safety level is chosen,
+    it pays the smallest false-alarm price for it.
+
+Random Forest vs SVM specifically:
+  - SVM can reach the fewest misses (8), but costs 38 more false alarms than
+    the Random Forest, clearing only 55% of healthy patients.
+  - The SVM's probabilities are already calibrated; the Random Forest's have
+    not been checked yet (planned: calibration step).
+  - The SVM file is smaller (79 KB vs ~9 MB calibrated forest); irrelevant for this app.
+  - The F2 lead (0.0106) is within noise (~0.016), so the honest claim is
+    "Random Forest is the better choice on most measures", not "much better".
+
+--------------------------------------------------------------------------------
+4. FINAL MODEL AND TEST RESULT
+--------------------------------------------------------------------------------
+RandomForestClassifier(n_estimators=300, max_depth=8, min_samples_leaf=5,
+                       max_features="sqrt", class_weight=None)
+Sigmoid-calibrated (CalibratedClassifierCV, 5 folds), so the risk % shown in
+the apps matches observed disease rates.
+Decision threshold 0.20 (risk >= 20% -> flagged for follow-up), re-chosen
+after calibration: on the training patients it catches 97.7% of sick ones.
+
+Held-out test set (102 sick, 82 healthy), evaluated once:
+  Missed 5 / 102 (recall 95.1%, 95% CI 89.0-97.9%)
+  False alarms 31 / 82 (specificity 62.2%, 95% CI 51.4-71.9%)
+  Accuracy 80.4% (95% CI 74.1-85.5%), ROC-AUC 0.926 (95% CI 0.883-0.962)
+With only 102 sick test patients, 5 missed vs the ~2-3 expected from
+cross-validation is normal noise (one patient = ~1% recall); the
+cross-validation recall lies inside the test-set confidence interval.
+
+Most important inputs (permutation importance, ROC-AUC drop when shuffled):
+  ST_Slope 0.096, ChestPainType 0.037, Oldpeak 0.013, Sex 0.011,
+  ExerciseAngina 0.011. Cholesterol contributes almost nothing (0.002),
+  consistent with 19% of its values being missing (stored as 0).
+  A "cholesterol missing" flag was tested and rejected: the missing values
+  all come from one source hospital, so the flag learns the hospital, not
+  medicine (see cholesterol_indicator_check.py).
+
+--------------------------------------------------------------------------------
+5. TRADE-OFFS AND KNOWN LIMITATIONS
+--------------------------------------------------------------------------------
+  - Calibration + the 0.20 threshold: across 25 repeated-CV splits the model
+    misses ~14 of 508 sick patients per pass (21 before), but clears only
+    ~63% of healthy patients (69% before) - roughly 3-4 extra false alarms
+    per extra sick patient caught. Deliberate for a screening tool.
+  - Not yet checked for fairness across sex and age groups.
+  - 918 patients from 1980s hospital records, merged from five sources, never
+    validated at a new hospital. Not suitable for real clinical use.
+================================================================================

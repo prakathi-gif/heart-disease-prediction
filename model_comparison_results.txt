@@ -5,75 +5,126 @@ HEART DISEASE PREDICTION - MODEL COMPARISON RESULTS
 1. DATASET & PREPROCESSING SUMMARY
 --------------------------------------------------------------------------------
 - Dataset:             heart.csv (918 patient records, 12 columns, 0 duplicates)
-- Train / Test Split:  80/20 stratified (734 train rows, 184 test rows)
-  * Train target counts: No Disease (0) = 328, Heart Disease (1) = 406 (55.31%)
-  * Test target counts:  No Disease (0) =  82, Heart Disease (1) = 102 (55.43%)
-- Preprocessing (data_preprocessing.py):
+- Train / Test Split:  80/20 stratified, random_state=42
+  * Train: 734 rows (406 Heart Disease, 55.3%)
+  * Test:  184 rows (102 Heart Disease, 82 No Disease) - held out, used ONCE
+- Preprocessing (data_preprocessing.py), fitted inside every training fold:
   * Invalid 0s in RestingBP (1 row) and Cholesterol (172 rows) -> NaN ->
-    StandardScaler + KNNImputer(n_neighbors=5) fit on X_train only.
+    StandardScaler + KNNImputer(n_neighbors=5).
   * FastingBS imputed with most_frequent.
-  * Categorical encoding (OrdinalEncoder):
-      Sex: M=0, F=1
-      ChestPainType: ATA=0, NAP=1, ASY=2, TA=3
-      RestingECG: Normal=0, ST=1, LVH=2
-      ExerciseAngina: N=0, Y=1
-      ST_Slope: Up=0, Flat=1, Down=2
-- Top correlations with HeartDisease (preprocessed train set):
-  * Positive: ST_Slope (+0.5951), ExerciseAngina (+0.4909),
-              ChestPainType (+0.4560), Oldpeak (+0.3766), FastingBS (+0.2614),
-              Age (+0.2447)
-  * Negative: MaxHR (-0.4072), Sex (-0.2802)
+  * Binary / ordered categories -> OrdinalEncoder:
+      Sex: M=0, F=1 | ExerciseAngina: N=0, Y=1 | ST_Slope: Up=0, Flat=1, Down=2
+  * Unordered categories -> OneHotEncoder (one 0/1 column per category):
+      ChestPainType: ATA, NAP, ASY, TA | RestingECG: Normal, ST, LVH
+    (Earlier versions numbered these 0..3, which told distance-based and
+    linear models that e.g. TA > ASY > ATA; one-hot removes that fake order.)
+  * 16 model input columns in total.
 
 --------------------------------------------------------------------------------
-2. STAGE 1: BASELINE RESULTS (No Class Weighting, Default Threshold = 0.50)
+2. HOW THE MODELS WERE COMPARED (model_selection.py)
 --------------------------------------------------------------------------------
-Model                   Accuracy  Precision  Recall  F1-score  ROC-AUC  CV_Acc  CV_F1   CV_AUC
-Random Forest             0.8804     0.8922  0.8922    0.8922   0.9337  0.8447  0.8617  0.9233
-KNN Classifier            0.8750     0.8762  0.9020    0.8889   0.9302  0.8256  0.8469  0.8806
-Support Vector Machine    0.8587     0.8519  0.9020    0.8762   0.9291  0.8556  0.8734  0.9095
-Logistic Regression       0.8587     0.8585  0.8922    0.8750   0.9029  0.8488  0.8658  0.9067
-Decision Tree             0.8098     0.8454  0.8039    0.8241   0.8105  0.7684  0.7865  0.7681
+Nested cross-validation on the 734 training patients only:
+  - Outer loop: 5 stratified folds. Each fold acts once as an unseen mini test.
+  - Inner loop (inside the other 4 folds): 5-fold GridSearchCV over each
+    model's own settings (scored by ROC-AUC), then a decision threshold chosen
+    from out-of-fold probabilities: the threshold with the best F2-score among
+    those catching >= 97% of sick patients (target_recall = 0.97).
+  - The outer fold is then scored at that threshold. It was never used for
+    tuning, so these are honest estimates.
+  - Winner = highest mean outer-fold F2-score.
 
-Baseline Limitation for Medical Safety:
-- At threshold 0.50, even the top models missed 10-11 diseased patients out of
-  102 on the test set (Random Forest: 11 FN, KNN: 10 FN, SVM: 10 FN).
-
---------------------------------------------------------------------------------
-3. STAGE 2: COST-SENSITIVE & THRESHOLD-TUNED RESULTS
-   (class_weight={0: 1, 1: 2}, 5-fold CV threshold tuning for target_recall=0.95)
---------------------------------------------------------------------------------
-Model                   Thresh  Acc     Prec    Recall  F1      F2      ROC-AUC  FN(0.5)  FN(Tuned)  FP(Tuned)  CV_Rec  CV_AUC
-Support Vector Machine    0.18  0.8315  0.7710  0.9902  0.8670  0.9369   0.9187       10          1         30  0.9680  0.9009
-KNN Classifier            0.20  0.7989  0.7338  1.0000  0.8465  0.9324   0.9302       10          0         37  0.9778  0.8813
-Logistic Regression       0.43  0.8478  0.8083  0.9510  0.8739  0.9186   0.9042        6          5         23  0.9507  0.9032
-Random Forest             0.32  0.8043  0.7500  0.9706  0.8462  0.9167   0.9289        7          3         33  0.9754  0.9207
-Decision Tree             0.90  0.7880  0.8387  0.7647  0.8000  0.7784   0.7909       24         24         15  0.7734  0.7739
-
-Notes:
-- FN(0.5):   False Negatives (missed HeartDisease=1 cases) at default 0.50
-             threshold (with class_weight={0: 1, 1: 2} applied for LR/SVM/RF/DT).
-- FN(Tuned): False Negatives after applying the CV-tuned probability threshold.
-- FP(Tuned): False Positives (healthy patients flagged for follow-up).
+Search spaces:
+  Support Vector Machine : kernel rbf/linear, C, gamma, class_weight
+                           (calibrated with CalibratedClassifierCV for risk %)
+  Logistic Regression    : C, class_weight
+  Random Forest          : max_depth, min_samples_leaf, max_features,
+                           class_weight (300 trees)
+  KNN Classifier         : n_neighbors, weights, p
+  Decision Tree          : max_depth, min_samples_leaf, class_weight
 
 --------------------------------------------------------------------------------
-4. SELECTED MODEL PERFORMANCE DETAILS (Support Vector Machine, Threshold = 0.18)
+3. NESTED CROSS-VALIDATION RESULTS (target recall 0.97, selected setting)
 --------------------------------------------------------------------------------
-Confusion Matrix (Test Set, n = 184):
+Mean over 5 outer folds; Missed / False alarms summed over all 734 patients.
+
+Model                    F2 (mean+/-std)   Recall  Specif.  Accuracy  ROC-AUC  Missed  False alarms
+Random Forest            0.9274 +/- 0.025  0.9729  0.6616   0.8338    0.9275     11      111
+Support Vector Machine   0.9168 +/- 0.024  0.9804  0.5458   0.7861    0.9118      8      149
+Logistic Regression      0.9136 +/- 0.023  0.9730  0.5642   0.7902    0.9128     11      143
+Decision Tree            0.9115 +/- 0.022  0.9680  0.5762   0.7929    0.9137     13      139
+KNN Classifier           0.9112 +/- 0.020  0.9754  0.5336   0.7779    0.9116     10      153
+
+For comparison, the same run with a 0.95 recall target:
+
+Model                    F2 (mean+/-std)   Recall  Specif.  Accuracy  ROC-AUC  Missed  False alarms
+Random Forest            0.9192 +/- 0.030  0.9583  0.6862   0.8365    0.9275     17      103
+Logistic Regression      0.9172 +/- 0.031  0.9681  0.6159   0.8106    0.9128     13      126
+Support Vector Machine   0.9161 +/- 0.027  0.9731  0.5828   0.7984    0.9118     11      137
+KNN Classifier           0.9114 +/- 0.014  0.9681  0.5764   0.7929    0.9116     13      139
+Decision Tree            0.9090 +/- 0.021  0.9631  0.5855   0.7943    0.9137     15      136
+
+Reading the tables:
+- All five models are close on F2; the Random Forest lead over the SVM
+  (0.0106) is smaller than the uncertainty of that difference (~0.016).
+- The Random Forest separates sick from healthy best (ROC-AUC 0.9275), so at
+  the same number of missed patients (11) it raises far fewer false alarms
+  (111 vs 137-149 for the SVM).
+- Raising the target from 95% to 97% caught 6 more sick patients for 8 more
+  false alarms - worth it for a screening tool.
+
+--------------------------------------------------------------------------------
+4. SELECTED MODEL (models/selected_model.json)
+--------------------------------------------------------------------------------
+RandomForestClassifier(n_estimators=300, max_depth=8, min_samples_leaf=5,
+                       max_features="sqrt", class_weight=None)
+wrapped in CalibratedClassifierCV(method="sigmoid", cv=5)
+Decision threshold: 0.20 (risk >= 20% -> flagged for follow-up)
+
+Calibration (calibration_check.py, training patients, 5x5 repeated CV):
+  Variant          Brier    LogLoss  Calib. error  Test Brier  Test calib. error
+  Uncalibrated     0.1072   0.3517   0.045         0.1065      0.073
+  Sigmoid (chosen) 0.1059   0.3456   0.036         0.1005      0.052
+  Isotonic         0.1061   0.3871   0.026         0.1031      0.059
+  The uncalibrated forest overstated low risks (~25% predicted, ~10% real)
+  and understated 60-80% risks. Sigmoid wins on Brier and log loss; isotonic
+  has the smallest average gap but is overconfident at the extremes.
+  Plot: visualizations/calibration_curve.png
+
+Threshold: calibration changes the probability scale, so the threshold was
+re-tuned on each of 5 repeated-CV runs (>= 97% recall, best F2):
+0.21, 0.24, 0.20, 0.19, 0.17 -> median 0.20. Training CV recall at 0.20:
+97.7%, specificity 63.8%. (Before: 0.33 on uncalibrated scores, 96.7%.)
+
+Held-out test set (n = 184), evaluated once after selection:
                    Predicted No Disease (0)   Predicted Heart Disease (1)
-Actual No Disease (0)         52 (TN)                    30 (FP)
-Actual Heart Disease (1)       1 (FN)                   101 (TP)
+Actual No Disease (0)         51 (TN)                    31 (FP)
+Actual Heart Disease (1)       5 (FN)                    97 (TP)
 
-Classification Report:
-                   precision    recall  f1-score   support
+  Metric        Value            95% confidence interval (confidence_intervals.py)
+  Recall        0.9510  97/102   0.890 - 0.979  (Wilson)
+  Specificity   0.6220  51/82    0.514 - 0.719  (Wilson)
+  Precision     0.7578  97/128   0.677 - 0.824  (Wilson)
+  Accuracy      0.8043  148/184  0.741 - 0.855  (Wilson)
+  F2            0.9049           0.865 - 0.940  (bootstrap, 2000 resamples)
+  ROC-AUC       0.9259           0.883 - 0.962  (bootstrap, 2000 resamples)
+  The test set is small (102 sick, 82 healthy): one patient moves recall by
+  about 1 percentage point, so these ranges are wide.
 
-   No Disease (0)       0.98      0.63      0.77        82
-Heart Disease (1)       0.77      0.99      0.87       102
+Stability check (cross_validation.py, deployed settings incl. fixed 0.20
+threshold, full 918-row dataset, preprocessing + calibration refit per fold):
+  5-fold       Recall 0.9686 +/- 0.023  Specif. 0.6195  F2 0.9180  ROC-AUC 0.9244
+  10-fold      Recall 0.9686 +/- 0.037  Specif. 0.6220  F2 0.9182  ROC-AUC 0.9266
+  5x5 repeated Recall 0.9725 +/- 0.018  Specif. 0.6288  F2 0.9223  ROC-AUC 0.9258
+  Missed per full pass: ~14 of 508 sick patients (21 before calibration).
 
-         accuracy                           0.83       184
-        macro avg       0.88      0.81      0.82       184
-     weighted avg       0.86      0.83      0.82       184
-
-Saved Artifacts:
-- Comparison CSV: models/model_comparison.csv
-- Best Model:     models/best_model.joblib
+Saved artifacts:
+- models/selected_model.json         selected model, settings, calibration,
+                                     threshold, results, confidence intervals
+- models/nested_cv_summary.csv       table in section 3 (target 0.97)
+- models/nested_cv_folds.csv         per-fold nested CV scores
+- models/calibration_report.csv      calibration comparison above
+- models/confidence_intervals.csv    95% confidence intervals for the test results
+- models/cv_selected_*.csv           stability check per split
+- models/permutation_importance.csv  feature importance of the deployed model
+- models/heart_disease_pipeline.joblib  deployed end-to-end pipeline (~9 MB)
 ================================================================================

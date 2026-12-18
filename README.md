@@ -1,6 +1,6 @@
 # Heart Disease Risk Prediction (CardioScreen)
 
-An end-to-end machine learning project for clinical heart disease risk screening—covering leakage-free preprocessing, interactive exploratory data analysis, cost-sensitive model comparison, cross-validation, hyperparameter tuning, a serialized inference pipeline, and two interactive web interfaces (**Flask** and **Streamlit**).
+An end-to-end machine learning project for clinical heart disease risk screening—covering leakage-free preprocessing, interactive exploratory data analysis, nested cross-validation model selection with recall-targeted decision thresholds, a serialized inference pipeline, and two interactive web interfaces (**Flask** and **Streamlit**).
 
 **Live App (CardioScreen Flask):** [https://cardioscreen-ovp8.onrender.com/](https://cardioscreen-ovp8.onrender.com/) *(Hosted on Render Free tier — first load after inactivity may take ~30–60 seconds to wake up.)*
 
@@ -16,7 +16,7 @@ An end-to-end machine learning project for clinical heart disease risk screening
   - [1. Preprocessing](#1-preprocessing)
   - [2. Exploratory Visualizations](#2-exploratory-visualizations)
   - [3. Model Comparison & Clinical Safety Selection](#3-model-comparison--clinical-safety-selection)
-  - [4. Cross-Validation & Hyperparameter Tuning](#4-cross-validation--hyperparameter-tuning)
+  - [4. Selected Model, Calibration, Stability Check & Deployment](#4-selected-model-calibration-stability-check--deployment)
 - [Web Applications](#web-applications)
   - [Flask App (`flask_app.py` — CardioScreen)](#flask-app-flask_apppy--cardioscreen)
   - [Streamlit App (`app.py`)](#streamlit-app-apppy)
@@ -30,8 +30,9 @@ An end-to-end machine learning project for clinical heart disease risk screening
 
 ## Project Highlights
 
-- **Clinical-Safety First:** Missing a true heart disease case (False Negative) carries far higher risk than flagging a healthy patient for follow-up (False Positive). Modeling therefore prioritizes **Recall**, **F2-score**, and probability threshold tuning over raw accuracy alone.
-- **Leakage-Free Pipeline:** Train/test splitting happens before imputation and scaling; zero-value cleaning, KNN imputation, scaling, ordinal encoding, probability calibration, and threshold classification are bundled into a single `joblib` pipeline (`models/heart_disease_pipeline.joblib`).
+- **Clinical-Safety First:** Missing a true heart disease case (False Negative) carries far higher risk than flagging a healthy patient for follow-up (False Positive). Modeling therefore prioritizes **Recall**, **F2-score**, and a decision threshold tuned to catch **at least 97% of sick patients** over raw accuracy alone. Risk percentages are **calibrated**, so a shown "30% risk" means roughly 30% of such patients have heart disease.
+- **Honest Model Selection:** Five models (Logistic Regression, SVM, Decision Tree, Random Forest, KNN) are each tuned and thresholded inside **nested cross-validation** on the training set. The held-out test set is used only once, after the choice. A tuned **Random Forest** won.
+- **Leakage-Free Pipeline:** Train/test splitting happens before imputation and scaling; zero-value cleaning, KNN imputation, scaling, ordinal + one-hot encoding, the Random Forest, and the decision threshold are bundled into a single `joblib` pipeline (`models/heart_disease_pipeline.joblib`), built from `models/selected_model.json` with no hand-copied settings.
 - **Two Web Interfaces:**
   - **CardioScreen (Flask + Vanilla JS/HTML/CSS):** Single-patient risk assessment with live BPM heart animation, baseline-perturbation factor explanations, bulk CSV upload (up to 5,000 rows), SQLite prediction history & CSV export, summary dashboard, and model diagnostics.
   - **Streamlit Dashboard (`app.py`):** 3-tab interactive app for single-patient prediction, bulk CSV scoring, and model comparison/feature importance exploration.
@@ -67,8 +68,9 @@ Implemented in [`data_preprocessing.py`](data_preprocessing.py):
 
 - **Stratified Split:** 80/20 split (`734` training rows, `184` test rows, `random_state=42`).
 - **Invalid-Zero Handling:** Replaces physiologically invalid `0` values in `RestingBP` and `Cholesterol` with `NaN`.
+- **No "cholesterol missing" flag, on purpose ([`cholesterol_indicator_check.py`](cholesterol_indicator_check.py)):** all 172 missing cholesterol values come from one contiguous block of rows (one or two source hospitals), whose patients have heart disease 88% of the time vs 48% overall. A missing-value indicator raised ROC-AUC by only +0.004, all of it from recognising that hospital (+0.0004 for patients whose cholesterol was measured), and it made a patient who simply leaves cholesterol blank jump from 25% to 37% risk. That is shortcut learning, so it was rejected; missing values are KNN-imputed instead (25.0% for the same patient).
 - **Numeric Pipeline:** `StandardScaler` followed by `KNNImputer(n_neighbors=5)` fit strictly on the training split.
-- **Binary & Categorical Encoding:** `SimpleImputer(strategy="most_frequent")` for `FastingBS`; `OrdinalEncoder` with explicit clinical category mappings (`Sex`, `ChestPainType`, `RestingECG`, `ExerciseAngina`, `ST_Slope`).
+- **Binary & Categorical Encoding:** `SimpleImputer(strategy="most_frequent")` for `FastingBS`; `OrdinalEncoder` for binary or genuinely ordered categories (`Sex`, `ExerciseAngina`, `ST_Slope` Up < Flat < Down); `OneHotEncoder` for unordered categories (`ChestPainType`, `RestingECG`) so models do not learn a fake ranking between them. 16 model input columns in total.
 - **Saved Artifacts:** `processed/train_processed.csv`, `processed/test_processed.csv`, and `processed/preprocessor.joblib`.
 
 ### 2. Exploratory Visualizations
@@ -77,32 +79,55 @@ Implemented in [`data_visualization.py`](data_visualization.py) (with initial ex
 
 - Generates interactive Plotly HTML charts (and static PNG plots) inside `visualizations/`, covering target balance, numeric histograms, categorical vs. target comparisons, outlier boxplots, correlation heatmap, `Age` vs. `MaxHR` scatter, target correlation bar chart, clinical trends by age, sunburst breakdown, violin plots, and a combined `dashboard.html`.
 
-### 3. Model Comparison & Clinical Safety Selection
+### 3. Model Selection with Nested Cross-Validation
 
-Implemented in [`model_training.py`](model_training.py) and documented in [`model_comparison_results.txt`](model_comparison_results.txt) and [`svm_selection_rationale.txt`](svm_selection_rationale.txt):
+Implemented in [`model_selection.py`](model_selection.py) and documented in [`model_comparison_results.txt`](model_comparison_results.txt) and [`random_forest_selection_rationale.txt`](random_forest_selection_rationale.txt):
 
-- **Stage 1 (Baseline, unweighted, threshold = 0.50):** Evaluated Logistic Regression, Support Vector Machine (RBF), Decision Tree, Random Forest, and KNN Classifier. Even top baseline models missed 10–11 out of 102 positive test patients.
-- **Stage 2 (Cost-Sensitive + CV Threshold Tuning):** Applied `class_weight={0: 1, 1: 2}` and 5-fold stratified out-of-fold probability threshold tuning targeting **Recall >= 0.95** while maximizing **F2-score**.
+- **Outer loop:** 5 stratified folds of the 734 training patients; each fold is scored once by a model that never saw it.
+- **Inner loop:** for each model, a 5-fold `GridSearchCV` over its own settings (scored by ROC-AUC), then a decision threshold picked from out-of-fold probabilities: the best F2-score among thresholds that catch **>= 97%** of sick patients.
+- **Winner:** highest mean outer-fold F2-score. The test set plays no part in the choice.
 
-| Model | Tuned Threshold | Test Accuracy | Test Precision | Test Recall | Test F1 | Test F2 | Test ROC-AUC | Test FN | Test FP |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Support Vector Machine (RBF)** | **0.18** | **0.8315** | **0.7710** | **0.9902** | **0.8670** | **0.9369** | **0.9187** | **1** | **30** |
-| KNN Classifier | 0.20 | 0.7989 | 0.7338 | 1.0000 | 0.8465 | 0.9324 | 0.9302 | 0 | 37 |
-| Logistic Regression | 0.43 | 0.8478 | 0.8083 | 0.9510 | 0.8739 | 0.9186 | 0.9042 | 5 | 23 |
-| Random Forest | 0.32 | 0.8043 | 0.7500 | 0.9706 | 0.8462 | 0.9167 | 0.9289 | 3 | 33 |
-| Decision Tree | 0.90 | 0.7880 | 0.8387 | 0.7647 | 0.8000 | 0.7784 | 0.7909 | 24 | 15 |
+| Model | F2 (mean ± std) | Recall | Specificity | ROC-AUC | Missed | False alarms |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Random Forest** | **0.927 ± 0.025** | 0.973 | **0.662** | **0.928** | 11 | **111** |
+| Support Vector Machine | 0.917 ± 0.024 | **0.980** | 0.546 | 0.912 | **8** | 149 |
+| Logistic Regression | 0.914 ± 0.023 | 0.973 | 0.564 | 0.913 | 11 | 143 |
+| Decision Tree | 0.912 ± 0.022 | 0.968 | 0.576 | 0.914 | 13 | 139 |
+| KNN Classifier | 0.911 ± 0.020 | 0.975 | 0.534 | 0.912 | 10 | 153 |
 
-**Selected Model:** RBF Support Vector Machine — achieved the highest F2-score (`0.9369`), caught **101 of 102** diseased test patients (`1` False Negative), maintained `98%` precision on negative predictions, and achieved the highest unweighted 5-fold CV accuracy (`0.8556`) and F1 (`0.8734`).
+*Missed / False alarms are summed over all 734 training patients (406 sick, 328 healthy).*
 
-### 4. Cross-Validation & Hyperparameter Tuning
+**Selected Model:** Random Forest — best F2-score and best separation (ROC-AUC). At the same number of missed patients as Logistic Regression it raises 32 fewer false alarms. The lead over the SVM is within noise, so the choice rests on the false-alarm advantage rather than a large score gap.
 
-- **Cross-Validation ([`cross_validation.py`](cross_validation.py)):** Evaluates fold-by-fold stability across 5-fold, 10-fold, and 5x5 repeated stratified CV (`models/cv_*.csv`). Across 5x5 repeated stratified CV (25 splits), the tuned SVM pipeline achieved mean Recall `0.9776`, mean F2 `0.9124`, and mean ROC-AUC `0.9090`.
-- **Hyperparameter Tuning ([`hyperparameter_tuning.py`](hyperparameter_tuning.py)):** Runs 5-fold stratified `GridSearchCV` over RBF and linear SVC kernels, `C`, `gamma`, and `class_weight`. Selected configuration:
-  - `SVC(kernel="rbf", C=1.0, gamma=0.1, class_weight={0: 1, 1: 1})`
-  - Probability calibration via `CalibratedClassifierCV(..., cv=3, ensemble=False)`
-  - Decision rule via `FixedThresholdClassifier(threshold=0.15)`
-  - Held-out test performance: **99.02% Recall** (`1` FN, `32` FP), **0.9274 ROC-AUC**, **0.9335 F2-score**, and **0.9162** 25-fold CV ROC-AUC (`models/svm_tuning_comparison.csv`).
-- **Deployment Pipeline ([`save_model.py`](save_model.py)):** Combines `replace_invalid_zeros`, `build_preprocessor()`, calibrated `SVC`, and `FixedThresholdClassifier(threshold=0.15)` into [`models/heart_disease_pipeline.joblib`](models/heart_disease_pipeline.joblib) so raw patient inputs (including `0` for unknown `RestingBP` or `Cholesterol`) can be scored directly.
+### 4. Selected Model, Calibration, Stability Check & Deployment
+
+- **Final model** (`models/selected_model.json`): `RandomForestClassifier(n_estimators=300, max_depth=8, min_samples_leaf=5, max_features="sqrt")`, **sigmoid-calibrated** (`CalibratedClassifierCV(method="sigmoid", cv=5)`), with a **0.20** decision threshold (risk >= 20% -> flagged for follow-up).
+- **Calibration ([`calibration_check.py`](calibration_check.py)):** checks whether a predicted "30% risk" really means ~30% of such patients have heart disease. On the training patients (5x5 repeated CV), the uncalibrated Random Forest overstated low risks (patients scored ~25% had a ~10% disease rate) and understated risks of 60–80%. Sigmoid calibration was chosen by Brier score:
+
+  | Variant | Brier (train CV) | Calibration error (train CV) | Calibration error (test) | ROC-AUC (train CV) |
+  | :--- | :---: | :---: | :---: | :---: |
+  | Uncalibrated | 0.1072 | 0.045 | 0.073 | 0.924 |
+  | **Sigmoid (chosen)** | **0.1059** | 0.036 | **0.052** | 0.923 |
+  | Isotonic | 0.1061 | 0.026 | 0.059 | 0.921 |
+
+  Isotonic has the smallest average gap but the worst log loss (overconfident at the extremes), so sigmoid is the safer choice. Reliability diagram: [`visualizations/calibration_curve.png`](visualizations/calibration_curve.png).
+- **Threshold re-chosen after calibration:** calibration changes the probability scale, so the threshold was tuned again on each of 5 repeated-CV runs (>= 97% recall, best F2) and the median, **0.20**, was taken. On the training patients it catches **97.7%** of sick patients (the previous 0.33 threshold on uncalibrated scores caught 96.7%, just under target).
+- **Held-out test set (184 patients, used once), with 95% confidence intervals ([`confidence_intervals.py`](confidence_intervals.py)):**
+
+  | Metric | Value | 95% CI | Method |
+  | :--- | :---: | :---: | :--- |
+  | Recall (sick caught) | **95.1%** (97/102) | 89.0% – 97.9% | Wilson |
+  | Specificity (healthy cleared) | **62.2%** (51/82) | 51.4% – 71.9% | Wilson |
+  | Precision | 75.8% (97/128) | 67.7% – 82.4% | Wilson |
+  | Accuracy | 80.4% (148/184) | 74.1% – 85.5% | Wilson |
+  | F2-score | 0.905 | 0.865 – 0.940 | Bootstrap (2,000 resamples) |
+  | ROC-AUC | 0.926 | 0.883 – 0.962 | Bootstrap (2,000 resamples) |
+
+  With only 102 sick and 82 healthy test patients, one patient moves recall by ~1%, so the ranges are wide. Differences smaller than these ranges between models or versions should not be read as real improvements.
+- **Stability Check ([`cross_validation.py`](cross_validation.py)):** refits the exact deployed settings in 5-fold, 10-fold, and 5x5 repeated stratified CV on all 918 patients (`models/cv_selected_*.csv`). Across 25 splits: mean Recall `0.973`, Specificity `0.629`, F2 `0.922`, ROC-AUC `0.926` — about 14 of 508 sick patients missed per pass (21 before calibration), at the cost of more false alarms (specificity 0.687 before).
+- **Top predictors** (permutation importance, `models/permutation_importance.csv`): `ST_Slope`, `ChestPainType`, `Oldpeak`, `Sex`, `ExerciseAngina`.
+- **Deployment Pipeline ([`save_model.py`](save_model.py)):** reads `models/selected_model.json`, combines `replace_invalid_zeros`, `build_preprocessor()`, the calibrated Random Forest, and `FixedThresholdClassifier(threshold=0.20)` into [`models/heart_disease_pipeline.joblib`](models/heart_disease_pipeline.joblib) (~9 MB: five calibrated forests), so raw patient inputs (including `0` for unknown `RestingBP` or `Cholesterol`) can be scored directly. It also writes the test results and feature importance that both apps display.
+- **Known limitations:** specificity is moderate (roughly 1 in 3 healthy patients is flagged for follow-up — the price of catching ~97% of sick patients); the data is 918 patients from 1980s hospital records, merged from five sources, with no external validation; fairness across sex and age groups is not yet checked.
 
 ---
 
@@ -117,7 +142,7 @@ A full-stack Flask application serving [`templates/index.html`](templates/index.
   - **Bulk:** Upload a CSV (up to 5,000 rows; sample template provided via [`sample_patients_bulk.csv`](sample_patients_bulk.csv)) for batch risk scoring.
   - **Dashboard:** Live aggregate metrics and risk breakdown across saved predictions.
   - **History:** SQLite-backed (`history.db`, auto-created at runtime) prediction log with individual deletion, clear-all, and CSV export.
-  - **Model:** Displays tuning comparison, 5-model benchmark, and SVM permutation feature importance.
+  - **Model:** Displays the selected model and its settings, held-out test results, the nested cross-validation comparison of all 5 models, and permutation feature importance.
   - **Learn:** Clinical explanation of the input features.
 - **API Endpoints:**
   - `GET /` — Web interface
@@ -126,16 +151,16 @@ A full-stack Flask application serving [`templates/index.html`](templates/index.
   - `POST /api/predict-bulk` — Batch CSV prediction
   - `GET /api/history`, `DELETE /api/history`, `DELETE /api/history/<id>`, `GET /api/history/export` — History management & CSV export
   - `GET /api/stats` — Summary statistics from `history.db`
-  - `GET /api/model-info` — Model comparison, tuning, and permutation importance metrics
+  - `GET /api/model-info` — Selected model, test results, nested CV comparison, and permutation importance
   - `GET /api/sample-csv` — Download `sample_patients_bulk.csv`
 
 ### Streamlit App (`app.py`)
 
 A 3-tab Streamlit dashboard configured via [`.streamlit/config.toml`](.streamlit/config.toml):
 
-1. **Single Patient Assessment:** Clinical input form, predicted risk probability vs. tuned threshold (`15%`), risk level, and patient-specific factor impact breakdown.
+1. **Single Patient Assessment:** Clinical input form, predicted risk probability vs. tuned threshold (`20%`), risk level, and patient-specific factor impact breakdown.
 2. **Bulk Prediction (CSV):** Upload batch patient CSVs or test with `sample_patients_bulk.csv` and download scored results.
-3. **Model & Feature Insights:** Displays selected SVM test metrics, all-model comparison table, tuning comparison, and permutation feature importance.
+3. **Model & Feature Insights:** Displays the selected Random Forest's settings and test metrics, the nested cross-validation comparison of all 5 models, and permutation feature importance.
 
 ---
 
@@ -147,10 +172,12 @@ heart disease prediction/
 ├── heart_disease.ipynb             # Exploratory notebook
 ├── data_preprocessing.py           # Leakage-free cleaning, KNN imputation, scaling & encoding
 ├── data_visualization.py           # Interactive Plotly Express EDA & dashboard generator
-├── model_training.py               # 5-model cost-sensitive training & CV threshold tuning
-├── cross_validation.py             # 5-fold, 10-fold & 5x5 repeated stratified CV evaluation
-├── hyperparameter_tuning.py        # GridSearchCV for SVC + calibration & threshold tuning
-├── save_model.py                   # Builds & verifies end-to-end joblib pipeline
+├── model_selection.py              # Nested CV: tunes & thresholds all 5 models, picks the winner
+├── calibration_check.py           # Calibration check (Brier, ECE, reliability plot) & threshold re-choice
+├── confidence_intervals.py         # 95% confidence intervals (Wilson + bootstrap) & threshold evidence
+├── cholesterol_indicator_check.py  # Evidence for NOT adding a cholesterol-missing flag (shortcut learning)
+├── cross_validation.py             # Stability check of the selected model (5-fold, 10-fold, 5x5)
+├── save_model.py                   # Builds, verifies & reports the end-to-end joblib pipeline
 ├── flask_app.py                    # CardioScreen Flask backend & SQLite history API
 ├── app.py                          # Streamlit web application
 ├── Dockerfile                      # Container setup for Hugging Face Spaces / Docker hosts
@@ -158,8 +185,9 @@ heart disease prediction/
 ├── requirements.txt                # Full dependencies (Flask, Gunicorn, Streamlit, Plotly, ML)
 ├── requirements-flask.txt          # Minimal dependencies for running the Flask app
 ├── sample_patients_bulk.csv        # Sample CSV for bulk prediction testing
-├── model_comparison_results.txt    # Written summary of Stage 1 & Stage 2 model benchmarks
-├── svm_selection_rationale.txt     # Clinical & statistical rationale for selecting RBF SVM
+├── model_comparison_results.txt    # Written summary of the nested CV model comparison
+├── random_forest_selection_rationale.txt  # Clinical & statistical rationale for the Random Forest
+├── PROJECT_UPGRADE_NOTES.txt       # What changed in the upgrade, why, how to redeploy, what's next
 ├── templates/
 │   └── index.html                  # CardioScreen frontend markup
 ├── static/
@@ -168,13 +196,13 @@ heart disease prediction/
 │   └── images/heart.png            # Hero heart illustration
 ├── models/
 │   ├── heart_disease_pipeline.joblib    # End-to-end production pipeline (raw -> prediction)
-│   ├── best_tuned_svm_pipeline.joblib   # Tuned SVM pipeline on preprocessed features
-│   ├── best_model.joblib                # Stage 2 selected SVM classifier
-│   ├── model_comparison.csv             # 5-model tuned metrics
-│   ├── svm_tuning_comparison.csv        # Baseline vs. GridSearch-tuned SVM metrics
-│   ├── svm_gridsearch_results.csv       # Full GridSearchCV results
-│   ├── svm_permutation_importance.csv   # Feature permutation importance
-│   └── cv_*.csv                         # Cross-validation reports
+│   ├── selected_model.json              # Selected model, settings, threshold & test results
+│   ├── nested_cv_summary.csv            # Nested CV comparison of all 5 models
+│   ├── nested_cv_folds.csv              # Per-fold nested CV scores
+│   ├── permutation_importance.csv       # Feature importance of the deployed model
+│   ├── confidence_intervals.csv         # 95% confidence intervals for the test results
+│   ├── calibration_report.csv           # Calibration metrics per variant
+│   └── cv_selected_*.csv                # Stability check reports
 ├── processed/
 │   ├── train_processed.csv
 │   ├── test_processed.csv
@@ -252,15 +280,22 @@ python data_preprocessing.py --output-dir processed
 # 2. Generate interactive EDA visualizations
 python data_visualization.py
 
-# 3. Train & compare all 5 models with cost-sensitive threshold tuning
-python model_training.py
+# 3. Select the model with nested cross-validation (~5 minutes)
+#    -> models/selected_model.json, models/nested_cv_*.csv
+python model_selection.py
 
-# 4. Run 5-fold, 10-fold, and 5x5 repeated cross-validation
-python cross_validation.py
+# 4. Calibration check: picks calibration + re-chooses threshold (~2 minutes)
+#    -> models/calibration_report.csv, visualizations/calibration_curve.png
+python calibration_check.py
 
-# 5. Run GridSearchCV hyperparameter tuning for SVM
-python hyperparameter_tuning.py
-
-# 6. Build, save, and verify the end-to-end joblib pipeline
+# 5. Build, save, and verify the end-to-end joblib pipeline from selected_model.json
+#    -> models/heart_disease_pipeline.joblib, models/permutation_importance.csv
 python save_model.py
+
+# 6. Confidence intervals for the test results + threshold evidence
+#    -> models/confidence_intervals.csv, ranges added to models/selected_model.json
+python confidence_intervals.py
+
+# 7. Stability check of the selected model (5-fold, 10-fold, 5x5 repeated CV)
+python cross_validation.py
 ```

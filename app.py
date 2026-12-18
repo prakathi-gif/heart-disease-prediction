@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,11 +14,11 @@ if TYPE_CHECKING:
     from sklearn.pipeline import Pipeline
 
 MODEL_PATH = Path("models/heart_disease_pipeline.joblib")
-TUNING_COMPARISON_PATH = Path("models/svm_tuning_comparison.csv")
-MODEL_COMPARISON_PATH = Path("models/model_comparison.csv")
-IMPORTANCE_PATH = Path("models/svm_permutation_importance.csv")
+SELECTED_MODEL_PATH = Path("models/selected_model.json")
+NESTED_CV_SUMMARY_PATH = Path("models/nested_cv_summary.csv")
+IMPORTANCE_PATH = Path("models/permutation_importance.csv")
 SAMPLE_CSV_PATH = Path("sample_patients_bulk.csv")
-DEFAULT_THRESHOLD = 0.15
+DEFAULT_THRESHOLD = 0.5  # only used if the saved pipeline has no threshold
 REQUIRED_COLUMNS = [
     "Age",
     "Sex",
@@ -73,7 +74,7 @@ FEATURE_DESCRIPTIONS = {
 
 @st.cache_resource(max_entries=1)
 def load_pipeline(model_path: str = str(MODEL_PATH)) -> Pipeline:
-    """Load the saved preprocessing and tuned SVM pipeline once."""
+    """Load the saved preprocessing and tuned model pipeline once."""
     return joblib.load(model_path)
 
 
@@ -158,6 +159,15 @@ def load_csv_if_exists(path_str: str) -> pd.DataFrame | None:
     return pd.read_csv(path)
 
 
+@st.cache_data(ttl="1h")
+def load_json_if_exists(path_str: str) -> dict | None:
+    """Load a JSON report file (e.g. selected_model.json) if it exists on disk."""
+    path = Path(path_str)
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 st.set_page_config(
     page_title="Heart disease risk prediction",
     page_icon=":material/cardiology:",
@@ -166,7 +176,7 @@ st.set_page_config(
 
 st.title("Heart disease risk prediction", anchor=False)
 st.caption(
-    "Clinical risk screening powered by your saved KNN-imputation and calibrated SVM pipeline."
+    "Clinical risk screening powered by a KNN-imputation and calibrated Random Forest pipeline."
 )
 
 if not MODEL_PATH.is_file():
@@ -557,178 +567,145 @@ if bulk_tab.open:
 
 if model_info_tab.open:
     with model_info_tab:
-        st.subheader("Best model overview")
+        config = load_json_if_exists(str(SELECTED_MODEL_PATH))
+        if config is None:
+            st.warning(
+                f"`{SELECTED_MODEL_PATH}` not found. Run `python model_selection.py` and `python save_model.py`.",
+                title="Model report missing",
+                icon=":material/warning:",
+            )
+            st.stop()
+
+        model_name = str(config["model"])
+        threshold_pct = float(config["threshold"]) * 100
+        target_recall_pct = float(config.get("target_recall", 0.97)) * 100
+        params_text = ", ".join(f"`{k}={v}`" for k, v in config["params"].items())
+
+        st.subheader("Selected model overview")
         with st.container(border=True):
             st.markdown(
-                "**Best model:** `Support Vector Machine` "
-                "(`CalibratedClassifierCV(SVC)` + `FixedThresholdClassifier`)"
+                f"**Selected model:** `{model_name}` (wrapped in `FixedThresholdClassifier`)"
             )
             st.table(
                 {
-                    "Kernel & hyperparameters": "`kernel='rbf'`, `C=1.0`, `gamma=0.1`, `class_weight={0: 1, 1: 1}`",
-                    "Calibration": "`CalibratedClassifierCV(..., cv=3, ensemble=False)`",
-                    "Safety decision threshold": "`0.15` (`15%`, tuned via 5-fold CV for `>= 95%` Recall)",
-                    "Preprocessing bundled": "`replace_invalid_zeros` -> `StandardScaler` + `KNNImputer(k=5)` + `OrdinalEncoder`",
+                    "Tuned settings": params_text,
+                    "Calibration": (
+                        f"`CalibratedClassifierCV(method='{config['calibration']}', cv=5)` - risk % matches observed disease rates"
+                        if config.get("calibration") else "None (raw model probabilities)"
+                    ),
+                    "Safety decision threshold": f"`{config['threshold']:.2f}` (`{threshold_pct:.0f}%`, chosen by cross-validation to catch `>= {target_recall_pct:.0f}%` of sick patients)",
+                    "How it was chosen": "Nested cross-validation on the 734 training patients: all 5 candidate models tuned and thresholded fairly, winner by mean F2-score. The test set was not used for any decision.",
+                    "Preprocessing bundled": "`replace_invalid_zeros` -> `StandardScaler` + `KNNImputer(k=5)` + `OrdinalEncoder` (Sex, ExerciseAngina, ST_Slope) + `OneHotEncoder` (ChestPainType, RestingECG)",
                     "Saved artifact": "`models/heart_disease_pipeline.joblib`",
                 },
                 border="horizontal",
                 width="content",
-                alt="Best model architecture, hyperparameters, and saved artifact details",
+                alt="Selected model, tuned settings, decision threshold, selection method, and saved artifact",
             )
 
-        st.subheader("Selected evaluation metrics (held-out test set, n = 184)")
-        tuning_df = load_csv_if_exists(str(TUNING_COMPARISON_PATH))
-        if tuning_df is not None and not tuning_df.empty:
-            best_row = tuning_df.iloc[-1]
-            acc = float(best_row["Test_Accuracy"])
-            prec = float(best_row["Test_Precision"])
-            rec = float(best_row["Test_Recall"])
-            f1 = float(best_row["Test_F1"])
-            roc = float(best_row["Test_ROC_AUC"])
-            fn_count = int(best_row["Test_FN"])
-            fp_count = int(best_row["Test_FP"])
-        else:
-            acc, prec, rec, f1, roc = 0.8207, 0.7594, 0.9902, 0.8596, 0.9274
-            fn_count, fp_count = 1, 32
+        test = config.get("test_set", {})
+        st.subheader("Held-out test set results (n = 184, used once at the end)")
+        if test:
+            row1 = st.columns(3)
+            row1[0].metric("Recall (sick patients caught)", f"{test['Recall'] * 100:.1f}%", border=True, height="stretch")
+            row1[1].metric("Specificity (healthy cleared)", f"{test['Specificity'] * 100:.1f}%", border=True, height="stretch")
+            row1[2].metric("Accuracy", f"{test['Accuracy'] * 100:.1f}%", border=True, height="stretch")
+            row2 = st.columns(3)
+            row2[0].metric("Precision", f"{test['Precision'] * 100:.1f}%", border=True, height="stretch")
+            row2[1].metric("F2-score", f"{test['F2']:.3f}", border=True, height="stretch")
+            row2[2].metric("ROC-AUC", f"{test['ROC_AUC']:.3f}", border=True, height="stretch")
+            if "FN" in test:
+                st.caption(
+                    f"At the {threshold_pct:.0f}% threshold: {test['FN']} missed heart disease cases out of "
+                    f"{test['n_positive']}, and {test['FP']} false alarms out of {test['n_negative']} healthy patients."
+                )
+            ci = config.get("test_set_ci", {})
+            if ci:
+                def _fmt(metric: str) -> str:
+                    lo, hi = ci[metric]["low"], ci[metric]["high"]
+                    if metric in ("F2", "ROC_AUC"):
+                        return f"{lo:.3f}–{hi:.3f}"
+                    return f"{lo * 100:.1f}–{hi * 100:.1f}%"
 
-        row1_c1, row1_c2, row1_c3 = st.columns(3)
-        row1_c1.metric(
-            "Accuracy",
-            f"{acc * 100:.2f}%",
-            border=True,
-            height="stretch",
-        )
-        row1_c2.metric(
-            "Precision",
-            f"{prec * 100:.2f}%",
-            border=True,
-            height="stretch",
-        )
-        row1_c3.metric(
-            "Recall (Sensitivity)",
-            f"{rec * 100:.2f}%",
-            border=True,
-            height="stretch",
-        )
+                labels = {"Recall": "Recall", "Specificity": "Specificity", "Accuracy": "Accuracy",
+                          "Precision": "Precision", "F2": "F2", "ROC_AUC": "ROC-AUC"}
+                st.caption(
+                    "**95% confidence ranges** (the test set has only 184 patients, so each result is uncertain): "
+                    + " · ".join(f"{name} {_fmt(key)}" for key, name in labels.items() if key in ci)
+                )
 
-        row2_c1, row2_c2 = st.columns(2)
-        row2_c1.metric(
-            "F1-score",
-            f"{f1 * 100:.2f}%",
-            border=True,
-            height="stretch",
-        )
-        row2_c2.metric(
-            "ROC-AUC",
-            f"{roc * 100:.2f}%",
-            border=True,
-            height="stretch",
-        )
-        st.caption(
-            f"Test confusion counts at threshold 0.15: {fn_count} missed heart disease case (FN) out of 102, and {fp_count} false alarms (FP) out of 82 healthy patients."
-        )
-
-        comparison_df = load_csv_if_exists(str(MODEL_COMPARISON_PATH))
-        if comparison_df is not None and not comparison_df.empty:
-            st.subheader("All 5 candidate models comparison (threshold-tuned)")
-            display_cols = [
-                c
-                for c in [
-                    "Model",
-                    "Threshold",
-                    "Accuracy",
-                    "Precision",
-                    "Recall",
-                    "F1-score",
-                    "F2-score",
-                    "ROC-AUC",
-                    "FN_Tuned",
-                    "FP_Tuned",
-                ]
-                if c in comparison_df.columns
-            ]
+        summary_df = load_csv_if_exists(str(NESTED_CV_SUMMARY_PATH))
+        if summary_df is not None and not summary_df.empty:
+            st.subheader("All 5 candidate models (nested cross-validation)")
+            st.caption(
+                "Honest estimates: every model was tuned and given its own threshold without seeing the patients it was scored on. "
+                "Mean over 5 outer folds; totals are summed over all 734 training patients."
+            )
+            cols = ["Model", "F2_mean", "F2_std", "Recall_mean", "Specificity_mean", "Accuracy_mean", "ROC_AUC_mean", "FN_total", "FP_total"]
             st.dataframe(
-                comparison_df[display_cols],
+                summary_df[[c for c in cols if c in summary_df.columns]],
                 column_config={
-                    "Threshold": st.column_config.NumberColumn(format="%.2f"),
-                    "Accuracy": st.column_config.NumberColumn(format="%.4f"),
-                    "Precision": st.column_config.NumberColumn(format="%.4f"),
-                    "Recall": st.column_config.NumberColumn(format="%.4f"),
-                    "F1-score": st.column_config.NumberColumn(format="%.4f"),
-                    "F2-score": st.column_config.NumberColumn(format="%.4f"),
-                    "ROC-AUC": st.column_config.NumberColumn(format="%.4f"),
+                    "F2_mean": st.column_config.NumberColumn("F2 (mean)", format="%.4f"),
+                    "F2_std": st.column_config.NumberColumn("F2 (std)", format="%.4f"),
+                    "Recall_mean": st.column_config.NumberColumn("Recall", format="%.4f"),
+                    "Specificity_mean": st.column_config.NumberColumn("Specificity", format="%.4f"),
+                    "Accuracy_mean": st.column_config.NumberColumn("Accuracy", format="%.4f"),
+                    "ROC_AUC_mean": st.column_config.NumberColumn("ROC-AUC", format="%.4f"),
+                    "FN_total": st.column_config.NumberColumn("Missed"),
+                    "FP_total": st.column_config.NumberColumn("False alarms"),
                 },
                 hide_index=True,
-                alt="Comparison of all five candidate models across Accuracy, Precision, Recall, F1-score, F2-score, and ROC-AUC",
+                alt="Nested cross-validation comparison of all five candidate models",
             )
 
         st.subheader("Feature importance")
         st.info(
-            "Non-linear RBF-kernel SVM (`SVC(kernel='rbf')`) does not expose built-in `.feature_importances_` or linear `.coef_` attributes. "
-            "Instead, **Permutation Feature Importance** (`n_repeats=20` on the held-out test set) measures how much `ROC-AUC` drops when each feature is randomly shuffled.",
-            title="How feature importance is measured for RBF SVM",
+            "**Permutation feature importance** (`n_repeats=20` on the held-out test set) measures how much `ROC-AUC` drops "
+            "when each original input is randomly shuffled. It treats the whole pipeline as a black box, so it works for any "
+            "model type and reports one score per input (not per one-hot column).",
+            title=f"How feature importance is measured for the {model_name}",
             icon=":material/info:",
         )
 
         imp_df = load_csv_if_exists(str(IMPORTANCE_PATH))
         if imp_df is not None and not imp_df.empty:
-            chart_df = imp_df.sort_values(
-                by="ROC_AUC_Importance", ascending=True
-            ).copy()
+            chart_df = imp_df.sort_values(by="ROC_AUC_Importance", ascending=True).copy()
             chart_df["ROC_AUC_Importance"] = chart_df["ROC_AUC_Importance"].round(4)
+            top_three = ", ".join(imp_df.sort_values("ROC_AUC_Importance", ascending=False)["Feature"].head(3))
 
             st.echarts_chart(
                 {
-                    "tooltip": {
-                        "trigger": "axis",
-                        "axisPointer": {"type": "shadow"},
-                    },
+                    "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
                     "grid": {"left": 120, "right": 30, "top": 20, "bottom": 40},
-                    "dataset": {
-                        "source": chart_df[["Feature", "ROC_AUC_Importance"]]
-                    },
-                    "xAxis": {
-                        "type": "value",
-                        "name": "Mean ROC-AUC drop",
-                    },
+                    "dataset": {"source": chart_df[["Feature", "ROC_AUC_Importance"]]},
+                    "xAxis": {"type": "value", "name": "Mean ROC-AUC drop"},
                     "yAxis": {"type": "category"},
                     "series": [
                         {
                             "type": "bar",
                             "name": "ROC-AUC drop",
-                            "encode": {
-                                "x": "ROC_AUC_Importance",
-                                "y": "Feature",
-                            },
+                            "encode": {"x": "ROC_AUC_Importance", "y": "Feature"},
                         }
                     ],
                 },
                 height=60 + 28 * len(chart_df),
-                alt="Permutation feature importance of the tuned RBF SVM showing ST_Slope, Oldpeak, and ChestPainType as the top predictors",
+                alt=f"Permutation feature importance of the {model_name} showing {top_three} as the top predictors",
             )
 
             st.dataframe(
                 imp_df,
                 column_config={
-                    "ROC_AUC_Importance": st.column_config.NumberColumn(
-                        "ROC-AUC Importance", format="%.4f"
-                    ),
-                    "ROC_AUC_Std": st.column_config.NumberColumn(
-                        "ROC-AUC Std", format="%.4f"
-                    ),
-                    "Recall_Importance": st.column_config.NumberColumn(
-                        "Recall Importance", format="%.4f"
-                    ),
-                    "Recall_Std": st.column_config.NumberColumn(
-                        "Recall Std", format="%.4f"
-                    ),
+                    "ROC_AUC_Importance": st.column_config.NumberColumn("ROC-AUC Importance", format="%.4f"),
+                    "ROC_AUC_Std": st.column_config.NumberColumn("ROC-AUC Std", format="%.4f"),
+                    "Recall_Importance": st.column_config.NumberColumn("Recall Importance", format="%.4f"),
+                    "Recall_Std": st.column_config.NumberColumn("Recall Std", format="%.4f"),
                 },
                 hide_index=True,
-                alt="Permutation feature importance table for the tuned RBF SVM across ROC-AUC and Recall",
+                alt=f"Permutation feature importance table for the {model_name} across ROC-AUC and Recall",
             )
         else:
             st.warning(
-                f"Permutation importance file not found at `{IMPORTANCE_PATH}`.",
+                f"Permutation importance file not found at `{IMPORTANCE_PATH}`. Run `python save_model.py`.",
                 title="Feature importance data missing",
                 icon=":material/warning:",
             )

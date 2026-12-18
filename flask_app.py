@@ -4,6 +4,7 @@ Run:   python flask_app.py
 Open:  http://127.0.0.1:5000
 """
 
+import json
 import os
 import sqlite3
 import sys
@@ -374,11 +375,18 @@ def model_info():
         path = BASE_DIR / "models" / name
         return pd.read_csv(path).to_dict("records") if path.is_file() else []
 
+    config_path = BASE_DIR / "models" / "selected_model.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
     return jsonify({
         "threshold_percent": round(THRESHOLD * 100),
-        "tuning": read("svm_tuning_comparison.csv"),
-        "models": read("model_comparison.csv"),
-        "importance": read("svm_permutation_importance.csv"),
+        "model": config.get("model", ""),
+        "params": config.get("params", {}),
+        "calibration": config.get("calibration"),
+        "target_recall": config.get("target_recall"),
+        "test": config.get("test_set", {}),
+        "test_ci": config.get("test_set_ci", {}),
+        "models": read("nested_cv_summary.csv"),
+        "importance": read("permutation_importance.csv"),
     })
 
 

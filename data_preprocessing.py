@@ -12,19 +12,27 @@ from sklearn.compose import ColumnTransformer
 from sklearn.impute import KNNImputer, SimpleImputer
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OrdinalEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 
 TARGET_COLUMN = "HeartDisease"
 NUMERIC_FEATURES = ["Age", "RestingBP", "Cholesterol", "MaxHR", "Oldpeak"]
 BINARY_FEATURES = ["FastingBS"]
-CATEGORICAL_MAPPINGS: dict[str, dict[str, int]] = {
+# Binary and genuinely ordered categories: a single integer column is correct.
+# ST_Slope is clinically ordered (Up -> Flat -> Down = increasing concern).
+ORDINAL_MAPPINGS: dict[str, dict[str, int]] = {
     "Sex": {"M": 0, "F": 1},
-    "ChestPainType": {"ATA": 0, "NAP": 1, "ASY": 2, "TA": 3},
-    "RestingECG": {"Normal": 0, "ST": 1, "LVH": 2},
     "ExerciseAngina": {"N": 0, "Y": 1},
     "ST_Slope": {"Up": 0, "Flat": 1, "Down": 2},
 }
-CATEGORICAL_FEATURES = list(CATEGORICAL_MAPPINGS.keys())
+# Nominal categories with no natural order: one-hot encoded so distance-based
+# models (SVM, KNN) and linear models do not learn a fake ranking.
+NOMINAL_CATEGORIES: dict[str, list[str]] = {
+    "ChestPainType": ["ATA", "NAP", "ASY", "TA"],
+    "RestingECG": ["Normal", "ST", "LVH"],
+}
+ORDINAL_FEATURES = list(ORDINAL_MAPPINGS.keys())
+NOMINAL_FEATURES = list(NOMINAL_CATEGORIES.keys())
+CATEGORICAL_FEATURES = ["Sex", "ChestPainType", "RestingECG", "ExerciseAngina", "ST_Slope"]
 ZERO_AS_MISSING_COLUMNS = ["RestingBP", "Cholesterol"]
 
 
@@ -92,9 +100,9 @@ def build_preprocessor(n_neighbors: int = 5) -> ColumnTransformer:
     )
     ordered_categories = [
         [label for label, _ in sorted(mapping.items(), key=lambda item: item[1])]
-        for mapping in CATEGORICAL_MAPPINGS.values()
+        for mapping in ORDINAL_MAPPINGS.values()
     ]
-    categorical_pipeline = Pipeline(
+    ordinal_pipeline = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="most_frequent")),
             (
@@ -108,12 +116,27 @@ def build_preprocessor(n_neighbors: int = 5) -> ColumnTransformer:
             ),
         ]
     )
+    nominal_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            (
+                "encoder",
+                OneHotEncoder(
+                    categories=list(NOMINAL_CATEGORIES.values()),
+                    handle_unknown="ignore",
+                    sparse_output=False,
+                    dtype=int,
+                ),
+            ),
+        ]
+    )
 
     preprocessor = ColumnTransformer(
         transformers=[
             ("num", numeric_pipeline, NUMERIC_FEATURES),
             ("bin", binary_pipeline, BINARY_FEATURES),
-            ("cat", categorical_pipeline, CATEGORICAL_FEATURES),
+            ("ord", ordinal_pipeline, ORDINAL_FEATURES),
+            ("nom", nominal_pipeline, NOMINAL_FEATURES),
         ],
         remainder="drop",
         verbose_feature_names_out=False,

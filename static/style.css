@@ -170,6 +170,8 @@ button { font: inherit; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.8rem 1rem; }
 .stat span { display: block; font-size: 0.85rem; color: var(--muted); }
 .stat strong { font-size: 1.55rem; font-variant-numeric: tabular-nums; }
+.stat small.ci { display: block; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 0.15rem; }
+.ci-note { font-size: 0.82rem; color: var(--muted); margin: -0.4rem 0 1rem; }
 .table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 1rem; }
 table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
 th, td { text-align: left; padding: 0.55rem 0.7rem; border-bottom: 1px solid var(--line); white-space: nowrap; }

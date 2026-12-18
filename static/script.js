@@ -501,28 +501,47 @@ async function loadModelInfo() {
   const box = $("#model-body");
   try {
     const info = await api("/api/model-info");
-    const tuned = info.tuning.find((row) => row.Variant.startsWith("GridSearch")) || info.tuning[0];
+    const t = info.test || {};
     const pct = (v) => (v * 100).toFixed(1) + "%";
     let html = "";
 
-    if (tuned) {
+    if (info.model) {
+      const settings = Object.entries(info.params || {}).map(([k, v]) => `${esc(k)}=${esc(String(v))}`).join(", ");
+      const calib = info.calibration ? ` Probabilities are ${esc(info.calibration)}-calibrated, so a shown risk matches the observed disease rate.` : "";
+      html += `<h3>Selected model: ${esc(info.model)}</h3>
+        <p>Settings: ${settings || "defaults"}.${calib} Alert threshold ${info.threshold_percent}%, chosen by cross-validation to catch at least
+        ${Math.round((info.target_recall || 0.97) * 100)}% of patients who have heart disease. Picked by nested cross-validation on the
+        training patients only.</p>`;
+    }
+
+    if (t.Recall !== undefined) {
+      const ci = info.test_ci || {};
+      const range = (key, asPct) => {
+        const r = ci[key];
+        if (!r) return "";
+        const f = (v) => (asPct ? (v * 100).toFixed(1) : v.toFixed(3));
+        return `<small class="ci">95% range ${f(r.low)}–${f(r.high)}${asPct ? "%" : ""}</small>`;
+      };
       const metrics = [
-        ["Accuracy", pct(tuned.Test_Accuracy)], ["Recall", pct(tuned.Test_Recall)],
-        ["Precision", pct(tuned.Test_Precision)], ["F1 score", pct(tuned.Test_F1)],
-        ["ROC-AUC", tuned.Test_ROC_AUC.toFixed(3)],
-        ["Missed patients", tuned.Test_FN], ["False alarms", tuned.Test_FP],
+        ["Recall", pct(t.Recall), range("Recall", true)],
+        ["Specificity", pct(t.Specificity), range("Specificity", true)],
+        ["Accuracy", pct(t.Accuracy), range("Accuracy", true)],
+        ["Precision", pct(t.Precision), range("Precision", true)],
+        ["ROC-AUC", t.ROC_AUC.toFixed(3), range("ROC_AUC", false)],
+        ["Missed patients", `${t.FN} / ${t.n_positive}`, ""], ["False alarms", `${t.FP} / ${t.n_negative}`, ""],
       ];
       html += `<h3>Test results (184 held-out patients)</h3><div class="metrics">` +
-        metrics.map(([label, value]) => `<div class="stat"><span>${label}</span><strong>${value}</strong></div>`).join("") + "</div>";
+        metrics.map(([label, value, r]) => `<div class="stat"><span>${label}</span><strong>${value}</strong>${r}</div>`).join("") + "</div>" +
+        `<p class="ci-note">With only 184 test patients each result is uncertain; the 95% range shows where the true value most likely lies.</p>`;
     }
 
     if (info.models.length) {
       const rows = info.models.map((m) => `<tr><td>${esc(m.Model)}</td>
-        <td class="num">${pct(m.Accuracy)}</td><td class="num">${pct(m.Precision)}</td>
-        <td class="num">${pct(m.Recall)}</td><td class="num">${m["ROC-AUC"].toFixed(3)}</td>
-        <td class="num">${m.FN_Tuned}</td><td class="num">${m.FP_Tuned}</td></tr>`).join("");
-      html += `<h3>All candidate models</h3><div class="table-wrap"><table><thead><tr>
-        <th>Model</th><th class="num">Accuracy</th><th class="num">Precision</th><th class="num">Recall</th>
+        <td class="num">${m.F2_mean.toFixed(3)}</td><td class="num">${pct(m.Recall_mean)}</td>
+        <td class="num">${pct(m.Specificity_mean)}</td><td class="num">${m.ROC_AUC_mean.toFixed(3)}</td>
+        <td class="num">${m.FN_total}</td><td class="num">${m.FP_total}</td></tr>`).join("");
+      html += `<h3>All candidate models (nested cross-validation)</h3><div class="table-wrap"><table><thead><tr>
+        <th>Model</th><th class="num">F2</th><th class="num">Recall</th><th class="num">Specificity</th>
         <th class="num">ROC-AUC</th><th class="num">Missed</th><th class="num">False alarms</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`;
     }

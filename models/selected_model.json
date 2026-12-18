@@ -1,0 +1,175 @@
+{
+  "model": "Random Forest",
+  "params": {
+    "class_weight": null,
+    "max_depth": 8,
+    "max_features": "sqrt",
+    "min_samples_leaf": 5
+  },
+  "threshold": 0.2,
+  "target_recall": 0.97,
+  "selection_metric": "mean outer-fold F2 (nested CV on training set)",
+  "nested_cv": {
+    "F2": {
+      "mean": 0.9274093676974241,
+      "std": 0.025329674877229907
+    },
+    "Recall": {
+      "mean": 0.9728997289972898,
+      "std": 0.018322243814003367
+    },
+    "Specificity": {
+      "mean": 0.6616317016317017,
+      "std": 0.087045632253575
+    },
+    "Accuracy": {
+      "mean": 0.8337806355418881,
+      "std": 0.04779231548230261
+    },
+    "ROC_AUC": {
+      "mean": 0.9274754353345139,
+      "std": 0.03370302556649309
+    }
+  },
+  "test_set": {
+    "Recall": 0.9509803921568627,
+    "Specificity": 0.6219512195121951,
+    "Precision": 0.7578125,
+    "F1": 0.8434782608695652,
+    "F2": 0.9048507462686567,
+    "Accuracy": 0.8043478260869565,
+    "ROC_AUC": 0.9258727881396461,
+    "TP": 97,
+    "FN": 5,
+    "TN": 51,
+    "FP": 31,
+    "n_positive": 102,
+    "n_negative": 82
+  },
+  "random_state": 42,
+  "sklearn_version": "1.9.1",
+  "created_utc": "2026-12-18T14:23:41+00:00",
+  "test_set_ci": {
+    "Recall": {
+      "low": 0.8903421986873976,
+      "high": 0.9788824035847652,
+      "method": "wilson"
+    },
+    "Specificity": {
+      "low": 0.5137713678282029,
+      "high": 0.719216284765826,
+      "method": "wilson"
+    },
+    "Precision": {
+      "low": 0.6767886362300047,
+      "high": 0.8238126204613624,
+      "method": "wilson"
+    },
+    "Accuracy": {
+      "low": 0.741052833930714,
+      "high": 0.8551946647153489,
+      "method": "wilson"
+    },
+    "F2": {
+      "low": 0.8645819407308378,
+      "high": 0.9398496240601504,
+      "method": "bootstrap"
+    },
+    "ROC_AUC": {
+      "low": 0.8826446464002268,
+      "high": 0.9616235902255639,
+      "method": "bootstrap"
+    }
+  },
+  "calibration": "sigmoid",
+  "threshold_method": "median of 5 repeated-CV tuned thresholds (>= 97% recall, best F2), on calibrated out-of-fold probabilities",
+  "calibration_report": {
+    "chosen": "sigmoid",
+    "previous_threshold": 0.33,
+    "thresholds_per_repeat": [
+      0.21,
+      0.24,
+      0.2,
+      0.19,
+      0.17
+    ],
+    "cv_recall_at_threshold": 0.9768472906403941,
+    "cv_specificity_at_threshold": 0.6384146341463415,
+    "variants": [
+      {
+        "Variant": "Uncalibrated",
+        "Method": "none",
+        "Brier_mean": 0.10721,
+        "Brier_std": 0.00075,
+        "LogLoss_mean": 0.35168,
+        "LogLoss_std": 0.00225,
+        "ECE_mean": 0.04516,
+        "ECE_std": 0.00382,
+        "ROC_AUC_mean": 0.92418,
+        "ROC_AUC_std": 0.00167,
+        "Test_Brier": 0.10653,
+        "Test_LogLoss": 0.35596,
+        "Test_ECE": 0.07282,
+        "Test_ROC_AUC": 0.92575
+      },
+      {
+        "Variant": "Sigmoid (Platt)",
+        "Method": "sigmoid",
+        "Brier_mean": 0.10586,
+        "Brier_std": 0.0009,
+        "LogLoss_mean": 0.34565,
+        "LogLoss_std": 0.00291,
+        "ECE_mean": 0.03558,
+        "ECE_std": 0.00453,
+        "ROC_AUC_mean": 0.92322,
+        "ROC_AUC_std": 0.00149,
+        "Test_Brier": 0.10048,
+        "Test_LogLoss": 0.34082,
+        "Test_ECE": 0.05199,
+        "Test_ROC_AUC": 0.92587
+      },
+      {
+        "Variant": "Isotonic",
+        "Method": "isotonic",
+        "Brier_mean": 0.10614,
+        "Brier_std": 0.00134,
+        "LogLoss_mean": 0.38711,
+        "LogLoss_std": 0.02621,
+        "ECE_mean": 0.02638,
+        "ECE_std": 0.00427,
+        "ROC_AUC_mean": 0.92127,
+        "ROC_AUC_std": 0.00264,
+        "Test_Brier": 0.10312,
+        "Test_LogLoss": 0.35307,
+        "Test_ECE": 0.05868,
+        "Test_ROC_AUC": 0.92856
+      }
+    ]
+  },
+  "threshold_evidence": {
+    "current_threshold": 0.2,
+    "target_recall": 0.97,
+    "recall_at_current_per_repeat": [
+      0.9753694581280788,
+      0.9778325123152709,
+      0.9802955665024631,
+      0.9778325123152709,
+      0.9729064039408867
+    ],
+    "recall_at_current_mean": 0.9768472906403941,
+    "recall_at_current_wilson_95": [
+      0.9552603832710079,
+      0.9865672225881609
+    ],
+    "threshold_for_target_per_repeat": [
+      0.23,
+      0.24,
+      0.24,
+      0.22,
+      0.22
+    ],
+    "threshold_for_target_median": 0.23,
+    "specificity_at_that_threshold_mean": 0.6646341463414636,
+    "note": "Training patients only (5x5 repeated CV). Reported, not applied: the threshold is re-chosen after the calibration step."
+  }
+}

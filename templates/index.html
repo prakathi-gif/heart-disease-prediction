@@ -198,7 +198,7 @@
     <!-- Model -->
     <section id="tab-model" class="panel">
       <h2>Model overview</h2>
-      <p class="lead">Preprocessing with KNN imputation, then a calibrated SVM (RBF kernel). The alert threshold is set low so the model rarely misses a patient who has heart disease.</p>
+      <p class="lead">Preprocessing with KNN imputation, then a calibrated Random Forest chosen by nested cross-validation, so the risk percentage matches observed disease rates. The alert threshold is set low so the model rarely misses a patient who has heart disease.</p>
       <div id="model-body" class="model-body"></div>
     </section>
 
