@@ -1,6 +1,9 @@
-flask
-gunicorn; platform_system != "Windows"
-pandas
-numpy
-joblib
+# Flask app (CardioScreen) - exact versions the saved model was built and tested with.
+# The .joblib model must be loaded with the same scikit-learn version that created it.
+flask==3.1.3
+gunicorn==23.0.0; platform_system != "Windows"
+pandas==3.1.2
+numpy==2.5.5
+scipy==1.18.1
+joblib==1.6.0
 scikit-learn==1.9.1

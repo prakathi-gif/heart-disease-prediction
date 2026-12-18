@@ -222,8 +222,11 @@ heart disease prediction/
 ├── app.py                          # Streamlit web application
 ├── Dockerfile                      # Container setup for Hugging Face Spaces / Docker hosts
 ├── .dockerignore                   # Excludes local caches, venv, and large artifacts
-├── requirements.txt                # Full dependencies (Flask, Gunicorn, Streamlit, Plotly, ML)
-├── requirements-flask.txt          # Minimal dependencies for running the Flask app
+├── requirements.txt                # Full dependencies, pinned (Flask app + Streamlit, Plotly, matplotlib)
+├── requirements-flask.txt          # Pinned dependencies for running the Flask app (used by Docker)
+├── requirements-dev.txt            # requirements.txt + pytest
+├── pytest.ini                      # Test configuration
+├── tests/                          # 30 automated tests (preprocessing, model, SHAP, Flask API)
 ├── sample_patients_bulk.csv        # Sample CSV for bulk prediction testing
 ├── model_comparison_results.txt    # Written summary of the nested CV model comparison
 ├── random_forest_selection_rationale.txt  # Clinical & statistical rationale for the Random Forest
@@ -281,7 +284,21 @@ Or for the **Flask app only**:
 pip install -r requirements-flask.txt
 ```
 
-> **Note on `scikit-learn` version:** [`requirements.txt`](requirements.txt) and [`requirements-flask.txt`](requirements-flask.txt) pin `scikit-learn==1.9.1` to match the serialized `.joblib` pipeline. If you run a different `scikit-learn` version, regenerate the saved pipeline first with `python save_model.py`.
+For **development** (adds the test runner):
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+> **Pinned versions:** every library is pinned to the exact version the saved `.joblib` pipeline was built and tested with (`scikit-learn==1.9.1`, `pandas==3.1.2`, `numpy==2.5.5`, …), and the Flask set was verified to resolve on Linux / Python 3.12 (the Docker and Render environment). A saved scikit-learn model must be loaded with the version that created it; if you upgrade, rebuild it with the pipeline scripts below and re-run the tests.
+
+### Run the Tests
+
+```bash
+python -m pytest
+```
+
+30 automated tests in [`tests/`](tests/) (about 10 seconds) check the preprocessing (invalid zeros, one-hot encoding, unknown categories), the saved model (config and threshold agree, `predict` equals the `risk >= threshold` rule the apps use, sensible high/low-risk outputs), the SHAP explanations (contributions add up exactly, Shapley properties), and the Flask API (predictions, validation errors, bulk CSV, history, model info). Tests write to a temporary database via `HISTORY_DB`, never to your `history.db`.
 
 ### 2. Run the Web Apps
 

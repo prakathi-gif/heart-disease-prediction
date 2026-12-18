@@ -10,7 +10,7 @@ import joblib
 import pandas as pd
 import streamlit as st
 
-from explanations import HEALTHY_REFERENCE, shapley_values
+from explanations import FEATURES, HEALTHY_REFERENCE, shapley_values
 
 if TYPE_CHECKING:
     from sklearn.pipeline import Pipeline
@@ -23,19 +23,7 @@ SHAP_IMPORTANCE_PATH = Path("models/shap_importance.csv")
 FAIRNESS_PATH = Path("models/fairness_report.csv")
 SAMPLE_CSV_PATH = Path("sample_patients_bulk.csv")
 DEFAULT_THRESHOLD = 0.5  # only used if the saved pipeline has no threshold
-REQUIRED_COLUMNS = [
-    "Age",
-    "Sex",
-    "ChestPainType",
-    "RestingBP",
-    "Cholesterol",
-    "FastingBS",
-    "RestingECG",
-    "MaxHR",
-    "ExerciseAngina",
-    "Oldpeak",
-    "ST_Slope",
-]
+REQUIRED_COLUMNS = FEATURES  # the 11 model inputs, shared with flask_app.py
 
 CHEST_PAIN_LABELS = {
     "ATA": "ATA (Atypical angina)",

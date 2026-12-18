@@ -12,3 +12,7 @@ history.db
 visualizations/
 processed/
 heart_disease.ipynb
+tests/
+.pytest_cache/
+pytest.ini
+requirements-dev.txt

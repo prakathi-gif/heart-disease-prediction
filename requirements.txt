@@ -1,8 +1,6 @@
-flask
-gunicorn; platform_system != "Windows"
-pandas
-numpy
-joblib
-scikit-learn==1.9.1
-streamlit
-plotly
+# Full project: both apps + training/analysis scripts. Exact versions used to
+# build and test the saved model (models/heart_disease_pipeline.joblib).
+-r requirements-flask.txt
+streamlit==1.68.0
+plotly==7.2.0
+matplotlib==3.11.2

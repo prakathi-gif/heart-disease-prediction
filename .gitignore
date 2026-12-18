@@ -19,3 +19,6 @@ history.db
 .env
 .env.*
 *.zip
+
+# Test runner cache
+.pytest_cache/

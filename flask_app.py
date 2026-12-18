@@ -20,7 +20,8 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))  # lets joblib find data_preprocessing.py
 
 MODEL_PATH = BASE_DIR / "models" / "heart_disease_pipeline.joblib"
-DB_PATH = BASE_DIR / "history.db"
+# HISTORY_DB lets tests (or a host with a persistent disk) choose where history is stored.
+DB_PATH = Path(os.environ.get("HISTORY_DB", BASE_DIR / "history.db"))
 SAMPLE_CSV = BASE_DIR / "sample_patients_bulk.csv"
 MAX_BULK_ROWS = 5000
 
