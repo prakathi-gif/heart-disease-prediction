@@ -177,7 +177,7 @@ A full-stack Flask application serving [`templates/index.html`](templates/index.
 - **Tabs & Features:**
   - **Assessment:** Interactive form with preset patient profiles (`Low-risk`, `Mixed`, `High-risk`), synchronized sliders, live heart-rate BPM animation, risk band (`Low risk`, `Elevated risk`, `High risk`), patient-specific SHAP explanation (risk points each input adds or removes versus a healthy reference person, adding up exactly to the shown risk), and tailored guidance.
   - **Bulk:** Upload a CSV (up to 5,000 rows; sample template provided via [`sample_patients_bulk.csv`](sample_patients_bulk.csv)) for batch risk scoring.
-  - **Dashboard:** Live aggregate metrics and risk breakdown across saved predictions.
+  - **Dashboard:** One dot per patient on the risk scale, a detail card, a highest-risk-first list, warning-sign comparison and risk level by age and sex, with filters. Shows saved predictions, or the 184 held-out test patients as clearly labelled examples.
   - **History:** SQLite-backed (`history.db`, auto-created at runtime) prediction log with individual deletion, clear-all, and CSV export.
   - **Model:** Displays the selected model and its settings, held-out test results, the nested cross-validation comparison of all 6 models, and permutation feature importance.
   - **Learn:** Clinical explanation of the input features.
@@ -187,6 +187,7 @@ A full-stack Flask application serving [`templates/index.html`](templates/index.
   - `POST /api/predict` — Single-patient JSON prediction, explanation, and optional history persistence
   - `POST /api/predict-bulk` — Batch CSV prediction
   - `GET /api/history`, `DELETE /api/history`, `DELETE /api/history/<id>`, `GET /api/history/export` — History management & CSV export
+  - `GET /api/dashboard` — Saved patients and the scored held-out example patients
   - `GET /api/stats` — Summary statistics from `history.db`
   - `GET /api/model-info` — Selected model, test results, nested CV comparison, and permutation importance
   - `GET /api/sample-csv` — Download `sample_patients_bulk.csv`

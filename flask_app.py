@@ -10,11 +10,13 @@ import sqlite3
 import sys
 import tempfile
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 import joblib
 import pandas as pd
 from flask import Flask, Response, jsonify, render_template, request, send_file
+from sklearn.model_selection import train_test_split
 
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))  # lets joblib find data_preprocessing.py
@@ -23,6 +25,7 @@ MODEL_PATH = BASE_DIR / "models" / "heart_disease_pipeline.joblib"
 # HISTORY_DB lets tests (or a host with a persistent disk) choose where history is stored.
 DB_PATH = Path(os.environ.get("HISTORY_DB", BASE_DIR / "history.db"))
 SAMPLE_CSV = BASE_DIR / "sample_patients_bulk.csv"
+DATASET_CSV = BASE_DIR / "heart.csv"
 MAX_BULK_ROWS = 5000
 
 from explanations import FEATURES, HEALTHY_REFERENCE, shapley_values  # noqa: E402
@@ -210,6 +213,12 @@ def explain(patient):
     return sorted(factors, key=lambda f: abs(f["impact"]), reverse=True), reference_risk
 
 
+def model_config():
+    """Settings and test results of the deployed model (models/selected_model.json)."""
+    path = BASE_DIR / "models" / "selected_model.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
 def risk_band(probability):
     if probability < THRESHOLD:
         return "Low risk"
@@ -228,7 +237,8 @@ def build_advice(factors):
 
 @app.get("/")
 def home():
-    return render_template("index.html")
+    return render_template("index.html", threshold=round(THRESHOLD * 100),
+                           test=model_config().get("test_set", {}))
 
 
 @app.get("/api/health")
@@ -367,14 +377,49 @@ def stats():
     })
 
 
+# Dataset column -> history column, so saved and example patients share one shape.
+HISTORY_COLUMNS = {
+    "Age": "age", "Sex": "sex", "ChestPainType": "chest_pain", "RestingBP": "resting_bp",
+    "Cholesterol": "cholesterol", "FastingBS": "fasting_bs", "RestingECG": "resting_ecg",
+    "MaxHR": "max_hr", "ExerciseAngina": "exercise_angina", "Oldpeak": "oldpeak",
+    "ST_Slope": "st_slope",
+}
+
+
+@lru_cache(maxsize=1)
+def example_patients():
+    """The 184 held-out test patients, scored by the model, for the dashboard's example view."""
+    if not DATASET_CSV.is_file():
+        return []
+    df = pd.read_csv(DATASET_CSV).drop_duplicates()
+    # Same split as preprocess_data(), so none of these patients were used in training.
+    _, test = train_test_split(df, test_size=0.2, random_state=42, stratify=df["HeartDisease"])
+    probabilities = pipeline.predict_proba(test[FEATURES])[:, 1]
+    rows = test[FEATURES].rename(columns=HISTORY_COLUMNS)
+    rows["actual"] = test["HeartDisease"]
+    rows["probability"] = probabilities
+    rows["prediction"] = (probabilities >= THRESHOLD).astype(int)
+    rows["id"] = range(1, len(rows) + 1)
+    return rows.to_dict("records")
+
+
+@app.get("/api/dashboard")
+def dashboard():
+    saved = run_query("SELECT * FROM predictions ORDER BY id", fetch=True)
+    return jsonify({
+        "threshold_percent": round(THRESHOLD * 100),
+        "saved": [dict(r) for r in saved],
+        "example": example_patients(),
+    })
+
+
 @app.get("/api/model-info")
 def model_info():
     def read(name):
         path = BASE_DIR / "models" / name
         return pd.read_csv(path).to_dict("records") if path.is_file() else []
 
-    config_path = BASE_DIR / "models" / "selected_model.json"
-    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
+    config = model_config()
     return jsonify({
         "threshold_percent": round(THRESHOLD * 100),
         "model": config.get("model", ""),

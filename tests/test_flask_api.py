@@ -68,6 +68,21 @@ def test_history_is_saved_and_isolated(client):
     client.delete("/api/history")
 
 
+def test_dashboard_lists_saved_and_held_out_patients(client, config):
+    client.delete("/api/history")
+    client.post("/api/predict", json={**HIGH_RISK, "PatientName": "Test"})
+    body = client.get("/api/dashboard").get_json()
+    client.delete("/api/history")
+    assert [r["patient_name"] for r in body["saved"]] == ["Test"]
+
+    # The example patients must be exactly the held-out set behind the published test results.
+    rows, test = body["example"], config["test_set"]
+    assert len(rows) == test["n_positive"] + test["n_negative"]
+    assert sum(r["actual"] == 1 and r["prediction"] == 0 for r in rows) == test["FN"]
+    assert sum(r["actual"] == 0 and r["prediction"] == 1 for r in rows) == test["FP"]
+    assert set(body["saved"][0]) - {"created_at", "patient_name"} <= set(rows[0])
+
+
 def test_model_info_has_all_reports(client):
     info = client.get("/api/model-info").get_json()
     assert info["model"] == "Random Forest" and info["calibration"] == "sigmoid"

@@ -39,6 +39,8 @@ function showTab(name) {
 }
 $$(".tab").forEach((tab) => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
 
+$("#hero-dashboard").addEventListener("click", () => { showTab("dashboard"); window.scrollTo(0, 0); });
+
 /* ---------- form helpers ---------- */
 
 const form = $("#patient-form");
@@ -59,7 +61,6 @@ function setBeat(bpm) {
   const n = Number(bpm);
   if (!n) return;
   document.documentElement.style.setProperty("--beat", Math.max(0.4, 60 / n).toFixed(2) + "s");
-  $("#bpm-out").textContent = Math.round(n);
 }
 
 function fieldChanged(name) {
@@ -145,10 +146,7 @@ form.addEventListener("submit", async (event) => {
 
 function showEmptyResult() {
   lastResult = null;
-  $("#result").innerHTML = `<div class="res-empty">
-    <img src="/static/images/heart.png" alt="Illustration of the human heart">
-    <h2>Ready when you are</h2>
-    <p>Fill in the patient details, or pick an example, then select Predict risk. The estimate, the reasons behind it and a what-if simulator appear here.</p></div>`;
+  $("#result").innerHTML = $("#result-empty").innerHTML;
 }
 
 function bandClass(band) {
@@ -416,6 +414,16 @@ function renderHistory() {
 
 $("#history-search").addEventListener("input", renderHistory);
 
+// Copy a saved patient's values back into the assessment form.
+function openRecord(r) {
+  fillForm({ PatientName: r.patient_name || "", Age: r.age, Sex: r.sex, ChestPainType: r.chest_pain,
+    RestingBP: r.resting_bp, Cholesterol: r.cholesterol, FastingBS: r.fasting_bs, RestingECG: r.resting_ecg,
+    MaxHR: r.max_hr, ExerciseAngina: r.exercise_angina, Oldpeak: r.oldpeak, ST_Slope: r.st_slope });
+  showEmptyResult();
+  showTab("predict");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
 $("#history-body").addEventListener("click", async (event) => {
   const button = event.target.closest("[data-action]");
   if (!button) return;
@@ -425,12 +433,7 @@ $("#history-body").addEventListener("click", async (event) => {
     loadHistory();
   } else {
     const r = historyRows.find((row) => row.id === id);
-    fillForm({ PatientName: r.patient_name || "", Age: r.age, Sex: r.sex, ChestPainType: r.chest_pain,
-      RestingBP: r.resting_bp, Cholesterol: r.cholesterol, FastingBS: r.fasting_bs, RestingECG: r.resting_ecg,
-      MaxHR: r.max_hr, ExerciseAngina: r.exercise_angina, Oldpeak: r.oldpeak, ST_Slope: r.st_slope });
-    showEmptyResult();
-    showTab("predict");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    openRecord(r);
   }
 });
 
@@ -439,66 +442,6 @@ $("#clear-history").addEventListener("click", async () => {
   await api("/api/history", { method: "DELETE" });
   loadHistory();
 });
-
-/* ---------- dashboard ---------- */
-
-function hbar(label, count, total, color) {
-  const width = total ? (count / total) * 100 : 0;
-  return `<div class="hbar"><span>${label}</span><div class="bar"><b style="width:${width}%;background:${color}"></b></div><span>${count}</span></div>`;
-}
-
-async function loadDashboard() {
-  const box = $("#dashboard-body");
-  try {
-    const s = await api("/api/stats");
-    if (!s.total) {
-      box.innerHTML = '<div class="empty-state">No data yet. Run a few assessments and the charts will appear here.</div>';
-      return;
-    }
-    const C = 2 * Math.PI * 48;
-    const riskArc = (s.at_risk / s.total) * C;
-    const donut = `<svg class="donut" viewBox="0 0 130 130" role="img" aria-label="${s.at_risk} of ${s.total} patients at risk">
-      <circle cx="65" cy="65" r="48" fill="none" stroke="#8fd1b5" stroke-width="18"/>
-      <circle cx="65" cy="65" r="48" fill="none" stroke="#d92d43" stroke-width="18"
-        stroke-dasharray="${riskArc} ${C}" transform="rotate(-90 65 65)"/>
-      <text x="65" y="71" text-anchor="middle">${s.total}</text></svg>`;
-
-    const pts = s.recent.map((v, i) => {
-      const x = s.recent.length === 1 ? 150 : 20 + (i * 260) / (s.recent.length - 1);
-      return [x, 110 - v];
-    });
-    const ty = 110 - s.threshold_percent;
-    const spark = `<svg class="spark" viewBox="0 0 300 130" role="img" aria-label="Recent risk estimates">
-      <line x1="20" x2="280" y1="${ty}" y2="${ty}" stroke="#55707a" stroke-dasharray="4 4"/>
-      <text x="282" y="${ty + 3}">${s.threshold_percent}%</text>
-      <polyline fill="none" stroke="#0b6477" stroke-width="2.5" points="${pts.map((p) => p.join(",")).join(" ")}"/>
-      ${pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="#d92d43"/>`).join("")}
-      <text x="20" y="126">oldest</text><text x="250" y="126">latest</text></svg>`;
-
-    box.innerHTML = `
-      <div class="summary">
-        <div class="stat"><span>Patients assessed</span><strong>${s.total}</strong></div>
-        <div class="stat"><span>At risk</span><strong>${s.at_risk}</strong></div>
-        <div class="stat"><span>Low risk</span><strong>${s.low_risk}</strong></div>
-        <div class="stat"><span>Average risk</span><strong>${s.average_risk}%</strong></div>
-      </div>
-      <div class="dash-grid">
-        <div class="card"><h3>At risk vs low risk</h3><div class="donut-wrap">${donut}
-          <ul class="legend"><li><span class="dot" style="background:#d92d43"></span>At risk: ${s.at_risk}</li>
-          <li><span class="dot" style="background:#8fd1b5"></span>Low risk: ${s.low_risk}</li></ul></div></div>
-        <div class="card"><h3>Risk levels</h3>
-          ${hbar("Low", s.buckets.low, s.total, "#1b7a58")}
-          ${hbar("Elevated", s.buckets.elevated, s.total, "#d99a1a")}
-          ${hbar("High", s.buckets.high, s.total, "#d92d43")}
-          <h3 style="margin-top:1rem">By sex</h3>
-          ${hbar("Male", s.by_sex.M, s.total, "#0b6477")}
-          ${hbar("Female", s.by_sex.F, s.total, "#11808f")}</div>
-        <div class="card"><h3>Last ${s.recent.length} risk estimates</h3>${spark}</div>
-      </div>`;
-  } catch (err) {
-    box.innerHTML = `<div class="error">${esc(err.message)}</div>`;
-  }
-}
 
 /* ---------- model info ---------- */
 
@@ -591,3 +534,5 @@ async function loadModelInfo() {
 /* ---------- start ---------- */
 showEmptyResult();
 setBeat(form.elements.MaxHR.value);
+// Links such as /#dashboard open that tab directly.
+if ($$(".tab").some((tab) => "#" + tab.dataset.tab === location.hash)) showTab(location.hash.slice(1));

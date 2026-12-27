@@ -33,16 +33,24 @@
     <!-- Assessment -->
     <section id="tab-predict" class="panel active">
       <div class="hero">
-        <img class="hero-img pulse" src="{{ url_for('static', filename='images/heart.png') }}" alt="Illustration of the human heart and the blood vessels around it">
-        <div class="hero-text">
-          <h1>Check heart risk in a minute</h1>
-          <p>Enter the patient's details. The model estimates the chance of heart disease and shows which results are driving it.</p>
-          <p class="live-bpm">Heart animation speed: <strong id="bpm-out">140</strong> bpm, following the max heart rate you enter</p>
+        <img class="hero-img" src="{{ url_for('static', filename='images/heart-large.webp') }}" alt="Illustration of the human heart and the blood vessels around it">
+        <div class="hero-inner">
+          <div class="hero-text">
+            <h1>Check your heart risk in a minute</h1>
+            <p>Enter a few health details and test results. You get an estimated risk of heart disease, and see which results are driving it.</p>
+            <div class="hero-actions">
+              <a class="primary" href="#patient-form">Start the check</a>
+              <button type="button" class="hero-second" id="hero-dashboard">See the dashboard</button>
+            </div>
+          </div>
         </div>
-        <svg class="ecg" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
-          <path pathLength="1" d="M0 32 H70 l6 -6 l6 6 H120 l6 5 l9 -30 l9 42 l7 -17 H200 l6 -8 l10 8 H280 l6 -6 l6 6 H340 l6 5 l9 -30 l9 42 l7 -17 H400"/>
-        </svg>
       </div>
+
+      <dl class="facts">
+        <div class="f-blue"><dt>patient records behind the model</dt><dd>918</dd></div>
+        <div class="f-red"><dt>heart disease patients caught in testing</dt><dd>{{ test.TP }} of {{ test.n_positive }}</dd></div>
+        <div class="f-green"><dt>health details used for each estimate</dt><dd>11</dd></div>
+      </dl>
 
       <div class="predict-grid">
         <form id="patient-form" novalidate>
@@ -54,7 +62,7 @@
             <button type="button" class="chipbtn quiet" data-preset="reset">Reset</button>
           </div>
 
-          <fieldset>
+          <fieldset class="set-blue">
             <legend>Patient details</legend>
             <div class="fields">
               <div class="field wide">
@@ -100,7 +108,7 @@
             </div>
           </fieldset>
 
-          <fieldset>
+          <fieldset class="set-red">
             <legend>Heart tests</legend>
             <div class="fields">
               <div class="field">
@@ -178,7 +186,7 @@
     <!-- Dashboard -->
     <section id="tab-dashboard" class="panel">
       <h2>Clinic dashboard</h2>
-      <p class="lead">A summary of every single-patient assessment saved on this computer.</p>
+      <p class="lead">See who needs follow-up first, and which warning signs they share.</p>
       <div id="dashboard-body"></div>
     </section>
 
@@ -242,8 +250,33 @@
     CardioScreen is a student project. It estimates risk from a public dataset and is not a medical diagnosis. Please consult a doctor for any health decision.
   </footer>
 
+  <!-- Shown beside the form until there is a result -->
+  <template id="result-empty">
+    <h2>Your result will appear here</h2>
+    <p class="intro">Fill in the form and select Predict risk, or try one of the examples. You will see one of these three levels.</p>
+    <ul class="levels">
+      <li class="safe"><strong>Low risk</strong><span>Below {{ threshold }}%</span><p>Keep up healthy habits and regular check-ups.</p></li>
+      <li class="warn"><strong>Elevated risk</strong><span>{{ threshold }}% to 50%</span><p>A doctor's review is recommended.</p></li>
+      <li class="risk"><strong>High risk</strong><span>50% or more</span><p>See a doctor soon.</p></li>
+    </ul>
+    <h3>Have these ready</h3>
+    <ul class="ready">
+      <li>Blood pressure, cholesterol and fasting blood sugar</li>
+      <li>Resting ECG result</li>
+      <li>Exercise stress test: maximum heart rate, ST depression and ST slope</li>
+    </ul>
+    <p class="intro">Don't know your blood pressure or cholesterol? Enter 0 and the model estimates it.</p>
+    <h3>With your result you also get</h3>
+    <ul class="ready">
+      <li>The reasons that raised or lowered the risk</li>
+      <li>A what-if simulator to try different values</li>
+      <li>A report you can print for your doctor</li>
+    </ul>
+  </template>
+
   <div id="print-report" class="print-only"></div>
 
+  <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
   <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
 </html>
